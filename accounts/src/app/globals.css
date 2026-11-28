@@ -56,7 +56,7 @@ button, .button {
 button:disabled { opacity: 0.6; cursor: default; }
 button.ghost, .button.ghost { background: transparent; color: var(--text); border-color: var(--line); }
 .row { display: flex; gap: 10px; flex-wrap: wrap; }
-.row > * { flex: 1 1 140px; }
+.row > * { flex: 1 1 170px; white-space: nowrap; }
 .switch { display: flex; gap: 6px; }
 .switch button { flex: 1; }
 .notice { padding: 10px 12px; border-radius: 8px; font-size: 0.92rem; }
