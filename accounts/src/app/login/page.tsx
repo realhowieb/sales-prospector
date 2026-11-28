@@ -31,7 +31,7 @@ export default function Login() {
     if (trade && /^[a-z_]{1,32}$/.test(trade)) setSignupData({ trade });
   }, []);
 
-  // Already signed in (here or in another HSfinest app): straight back.
+  // Already signed in (here or in another HS Finest app): straight back.
   useEffect(() => {
     if (session) go(next);
   }, [session, next]);
@@ -73,7 +73,7 @@ export default function Login() {
 
   return (
     <>
-      <h1>{mode === "signup" ? "Create your HSfinest account" : "Sign in to HSfinest"}</h1>
+      <h1>{mode === "signup" ? "Create your HS Finest account" : "Sign in to HS Finest"}</h1>
       <p className="muted">
         {appName ? `to continue to ${appName}. ` : ""}One account for FirstKnock, TollGuard and more.
       </p>

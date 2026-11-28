@@ -5,7 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { go, loginUrl, nextFromLocation } from "@/lib/next";
 
 /**
- * Sign out of every HSfinest app. By default this also ends sessions on other devices;
+ * Sign out of every HS Finest app. By default this also ends sessions on other devices;
  * ?scope=local only signs out this browser (used by "Use a different account").
  */
 export default function Logout() {

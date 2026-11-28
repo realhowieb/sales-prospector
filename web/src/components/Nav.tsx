@@ -51,7 +51,7 @@ export default function Nav() {
         <button
           className="ghost"
           onClick={async () => {
-            // With HSfinest sign-in, signing out here signs you out of every HSfinest app.
+            // With HS Finest sign-in, signing out here signs you out of every HS Finest app.
             if (ssoEnabled) return location.assign(accountsLogoutUrl(`${location.origin}/welcome/`));
             await supabase.auth.signOut();
             router.replace("/login/");

@@ -7,7 +7,7 @@ import { go, loginUrl } from "@/lib/next";
 import { useSession } from "@/lib/useSession";
 
 /**
- * Supabase Auth's OAuth 2.1 server sends apps that sign in with HSfinest (TollGuard, later Stock
+ * Supabase Auth's OAuth 2.1 server sends apps that sign in with HS Finest (TollGuard, later Stock
  * Scanner) here as /oauth/consent/?authorization_id=… . Set this page as the "Authorization path"
  * in the Supabase dashboard; the project's Site URL must be https://accounts.hsfinest.com.
  */

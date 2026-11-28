@@ -18,9 +18,9 @@ Website env vars: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `
 Sign-in is Supabase Auth; every `/v1` API route needs the user's access token. Docs at `/docs` on the API.
 Lead logic is shared with the Streamlit app: `trigger_leads.py`, `discover_core.py`, `prospecting_core.py`.
 
-### HSfinest sign-in (accounts.hsfinest.com)
+### HS Finest sign-in (accounts.hsfinest.com)
 
-The website can hand sign-in to the shared HSfinest account site in [`accounts/`](accounts/README.md)
+The website can hand sign-in to the shared HS Finest account site in [`accounts/`](accounts/README.md)
 (same Supabase project). Set `NEXT_PUBLIC_ACCOUNTS_URL` and `NEXT_PUBLIC_COOKIE_DOMAIN` on the
 website to turn it on; leave them unset for FirstKnock's own sign-in pages. The API is unchanged.
 

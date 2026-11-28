@@ -1,7 +1,7 @@
 /**
  * Where to send someone after they sign in, sign out or confirm their email.
  *
- * Only HSfinest sites (hsfinest.com and its subdomains, over https), localhost for development,
+ * Only HS Finest sites (hsfinest.com and its subdomains, over https), localhost for development,
  * and paths on this site are allowed, so a link can't use accounts.hsfinest.com to bounce people
  * to someone else's site.
  */

@@ -1,14 +1,14 @@
-# HSfinest accounts (accounts.hsfinest.com)
+# HS Finest accounts (accounts.hsfinest.com)
 
-One sign-in for the HSfinest apps, on Supabase Auth (the same Supabase project as FirstKnock).
+One sign-in for the HS Finest apps, on Supabase Auth (the same Supabase project as FirstKnock).
 A static Next.js export, like FirstKnock's website.
 
 | Page | What it does |
 |---|---|
-| `/login/` | Sign in, sign up, or send a reset link. `?next=` is where to go afterwards (HSfinest sites only), `?app=` names the app in the heading, `?signup=1` opens sign-up, `?trade=` is saved on the new account for FirstKnock. |
+| `/login/` | Sign in, sign up, or send a reset link. `?next=` is where to go afterwards (HS Finest sites only), `?app=` names the app in the heading, `?signup=1` opens sign-up, `?trade=` is saved on the new account for FirstKnock. |
 | `/reset/` | Set a new password (from the reset email, or "Change password"). |
 | `/oauth/consent/` | Supabase's OAuth 2.1 server sends TollGuard (and later Stock Scanner) here to approve signing in. |
-| `/logout/` | Signs out of every HSfinest app and device (`?scope=local`: this browser only). |
+| `/logout/` | Signs out of every HS Finest app and device (`?scope=local`: this browser only). |
 | `/` | The signed-in account: email, apps, change password, sign out. |
 
 ## How each app signs in
@@ -36,7 +36,7 @@ Authentication settings in the Supabase dashboard:
    - redirect URI exactly `http://127.0.0.1:53682/callback`,
    - copy the **client ID** into TollGuard (`DEFAULTS["client_id"]` in `hsfinest_account.py`, along
      with the project URL and anon key).
-4. **Email templates** (optional): change "FirstKnock" to "HSfinest" in the wording, since the
+4. **Email templates** (optional): change "FirstKnock" to "HS Finest" in the wording, since the
    emails now come from the shared account.
 
 ### 2. Render

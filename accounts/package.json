@@ -2,7 +2,7 @@
   "name": "hsfinest-accounts",
   "version": "1.0.0",
   "private": true,
-  "description": "accounts.hsfinest.com: one HSfinest sign-in for FirstKnock, TollGuard and Stock Scanner (static Next.js export over Supabase Auth).",
+  "description": "accounts.hsfinest.com: one HS Finest sign-in for FirstKnock, TollGuard and Stock Scanner (static Next.js export over Supabase Auth).",
   "engines": { "node": ">=20.9.0" },
   "scripts": {
     "dev": "next dev -p 3100",

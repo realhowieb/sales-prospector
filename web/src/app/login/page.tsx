@@ -65,7 +65,7 @@ export default function Login() {
     }
   }
 
-  if (ssoEnabled) return <div className="page"><p className="muted">Taking you to HSfinest sign-in…</p></div>;
+  if (ssoEnabled) return <div className="page"><p className="muted">Taking you to HS Finest sign-in…</p></div>;
 
   return (
     <div className="auth">

@@ -35,7 +35,7 @@ export default function Home() {
   if (!session) {
     return (
       <>
-        <h1>HSfinest account</h1>
+        <h1>HS Finest account</h1>
         {linkNote && <div className="notice ok">{linkNote}</div>}
         <p style={{ marginTop: 16 }}><a className="button" href={loginUrl(nextFromLocation("/"))}>Sign in</a></p>
       </>
@@ -43,7 +43,7 @@ export default function Home() {
   }
   return (
     <>
-      <h1>Your HSfinest account</h1>
+      <h1>Your HS Finest account</h1>
       <p className="muted">Signed in as <b>{session.user.email}</b></p>
       <div className="panel">
         <h2 style={{ margin: 0, fontSize: "1.05rem" }}>Your apps</h2>

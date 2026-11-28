@@ -5,7 +5,7 @@ const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 
 /**
- * HSfinest single sign-on. When NEXT_PUBLIC_ACCOUNTS_URL is set (https://accounts.hsfinest.com),
+ * HS Finest single sign-on. When NEXT_PUBLIC_ACCOUNTS_URL is set (https://accounts.hsfinest.com),
  * sign-in, sign-up and password resets happen there, and the session lives in a cookie shared
  * across *.hsfinest.com (NEXT_PUBLIC_COOKIE_DOMAIN), so signing in once signs you in here too.
  * Leave it unset (local dev, or to roll back) and FirstKnock uses its own sign-in pages as before.
@@ -41,7 +41,7 @@ export function accountsLoginUrl(returnTo: string, extra: Record<string, string>
   return `${ACCOUNTS_URL}/login/?${q}`;
 }
 
-/** Sign out of every HSfinest app, then land on `returnTo`. */
+/** Sign out of every HS Finest app, then land on `returnTo`. */
 export function accountsLogoutUrl(returnTo: string): string {
   return `${ACCOUNTS_URL}/logout/?next=${encodeURIComponent(returnTo)}`;
 }
