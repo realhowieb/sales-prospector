@@ -8,14 +8,17 @@ import { authConfigured, supabase } from "@/lib/supabase";
 const SessionContext = createContext<Session | null>(null);
 export const useSession = () => useContext(SessionContext);
 
-const PUBLIC_PATHS = ["/login/", "/reset/"];
+const MARKETING_PATHS = ["/welcome/", "/for/"];
+const PUBLIC_PATHS = ["/login/", "/reset/", ...MARKETING_PATHS];
 
 export default function AuthGate({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
   const pathname = usePathname() ?? "/";
   const router = useRouter();
-  const isPublic = PUBLIC_PATHS.some((p) => pathname.startsWith(p) || `${pathname}/` === p);
+  const matches = (p: string) => pathname.startsWith(p) || `${pathname}/` === p;
+  const isPublic = PUBLIC_PATHS.some(matches);
+  const isMarketing = MARKETING_PATHS.some(matches);
 
   useEffect(() => {
     // Never leave the app on "Loading…": if the saved session can't be read or refreshed (stale token,
@@ -49,9 +52,12 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   }, [router]);
 
   useEffect(() => {
-    if (ready && !session && !isPublic) router.replace("/login/");
-  }, [ready, session, isPublic, router]);
+    if (ready && !session && !isPublic) router.replace(pathname === "/" ? "/welcome/" : "/login/");
+  }, [ready, session, isPublic, router, pathname]);
 
+  // Marketing pages render straight away (and into the static HTML, so search engines see them).
+  // Sign-in and reset still wait: a reset link has to be checked before the page knows who you are.
+  if (isMarketing) return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
   if (!authConfigured) {
     return <div className="page"><div className="notice error">Sign-in isn&apos;t configured for this site yet.</div></div>;
   }
