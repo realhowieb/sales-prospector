@@ -113,3 +113,29 @@ class CityPermitTests(unittest.TestCase):
         self.assertIn("retail sales → food/beverage hndlng", by["1"]["Description"])
         self.assertEqual(by["2"]["Signal"], "Build-out (TI)")
         self.assertEqual(by["2"]["Address"], "101 2nd St")
+
+
+def test_preset_territories_resolve_without_network(monkeypatch):
+    import discover_core
+    import trigger_leads
+    from api import main
+
+    monkeypatch.setattr(discover_core, "geocode", lambda *a, **k: (_ for _ in ()).throw(AssertionError("network")))
+    for name, cities in trigger_leads.PRESET_TERRITORIES.items():
+        s, w, n, e = main.territory_bbox(tuple(cities))
+        assert (n - s) * (e - w) <= discover_core.MAX_BBOX_AREA, name
+
+
+def test_unknown_city_failure_is_not_cached(monkeypatch):
+    import discover_core
+    from api import main
+
+    calls = []
+    monkeypatch.setattr(main.time, "sleep", lambda s: None)
+    monkeypatch.setattr(discover_core, "geocode", lambda *a, **k: calls.append(1) or None)
+    for _ in range(2):
+        try:
+            main.territory_bbox(("Nowhereville",))
+        except main.HTTPException as exc:
+            assert exc.status_code == 503
+    assert len(calls) == 2

@@ -17,6 +17,7 @@ OpenAPI docs at /docs.
 """
 from __future__ import annotations
 
+import threading
 import time
 from datetime import date, timedelta
 
@@ -59,13 +60,36 @@ def abc_csv() -> str:
     return cached("abc_csv", 6 * 3600, lambda: trigger_leads.download_abc_csv(requests, UA))
 
 
-def territory_bbox(cities: tuple[str, ...]) -> tuple[float, float, float, float]:
-    def compute():
-        return trigger_leads.union_bbox([discover_core.geocode(requests, f"{c}, California") for c in cities])
+def city_bbox(city: str) -> tuple[float, float, float, float] | None:
+    """Known cities come from the built-in table; others from Nominatim (cached only when found)."""
+    if city in trigger_leads.CITY_BBOXES:
+        return trigger_leads.CITY_BBOXES[city]
+    hit = _geocoded.get(city)
+    if hit:
+        return hit
+    with _geocode_lock:  # Nominatim allows one request a second
+        wait = 1.1 - (time.time() - _geocode_last[0])
+        if wait > 0:
+            time.sleep(wait)
+        box = discover_core.geocode(requests, f"{city}, California")
+        _geocode_last[0] = time.time()
+    if box:
+        _geocoded[city] = box
+    return box
 
-    bbox = cached(("bbox", cities), 7 * 86400, compute)
-    if bbox is None:
-        raise HTTPException(422, "Couldn't find those cities on the map.")
+
+_geocoded: dict[str, tuple[float, float, float, float]] = {}
+_geocode_lock = threading.Lock()
+_geocode_last = [0.0]
+
+
+def territory_bbox(cities: tuple[str, ...]) -> tuple[float, float, float, float]:
+    boxes = {c: city_bbox(c) for c in cities}
+    missing = [c for c, b in boxes.items() if not b]
+    if len(missing) == len(cities):
+        raise HTTPException(503, "Couldn't look up those cities on the map right now. Try again in a minute, "
+                                 "or pick a preset territory.")
+    bbox = trigger_leads.union_bbox(list(boxes.values()))
     s, w, n, e = bbox
     if (n - s) * (e - w) > discover_core.MAX_BBOX_AREA:
         raise HTTPException(422, "That territory is too big for one search — pick fewer cities.")
