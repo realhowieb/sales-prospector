@@ -144,3 +144,14 @@ class NewOnMapTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_website_territories_match_api():
+    import json
+    import re
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parent.parent / "web/src/lib/territories.ts").read_text()
+    body = src[src.index("= {") + 2: src.index("};") + 1]
+    web = json.loads(re.sub(r",\s*}$", "}", body.strip()))
+    assert web == tl.PRESET_TERRITORIES
