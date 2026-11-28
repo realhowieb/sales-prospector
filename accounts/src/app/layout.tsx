@@ -15,7 +15,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <header className="top">
           <a className="brand" href="/">
-            <span className="mark" aria-hidden="true">HS</span> HS Finest <span className="sub">account</span>
+            <span className="mark" aria-hidden="true">HSF</span> HS Finest <span className="sub">account</span>
           </a>
         </header>
         <main>{children}</main>
