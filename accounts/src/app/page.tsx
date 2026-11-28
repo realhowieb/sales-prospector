@@ -8,7 +8,7 @@ import { useSession } from "@/lib/useSession";
 // Stock Scanner joins once it signs in through accounts.hsfinest.com too.
 const APPS = [
   { name: "FirstKnock", href: "https://firstknock.hsfinest.com", note: "Find new customers" },
-  { name: "TollGuard", href: "", note: "Sign in from TollGuard’s Settings" },
+  { name: "TollGuard", href: "/tollguard/", note: "Connect TollGuard" },
 ];
 
 export default function Home() {
