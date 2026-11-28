@@ -75,7 +75,7 @@ export default function Login() {
     <>
       <h1>{mode === "signup" ? "Create your HS Finest account" : "Sign in to HS Finest"}</h1>
       <p className="muted">
-        {appName ? `to continue to ${appName}. ` : ""}One account for FirstKnock, TollGuard and more.
+        {appName ? `to continue to ${appName}. ` : ""}One account for Stock Scanner, FirstKnock and TollGuard.
       </p>
       <form className="panel" onSubmit={submit}>
         <div className="switch" role="group" aria-label="What do you want to do?">
