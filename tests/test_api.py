@@ -138,6 +138,12 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(calls["row"]["owner_user_id"], "u-1")
         self.assertEqual(calls["row"]["owner_key_hash"], "user:u-1")
         self.assertEqual(calls["row"]["stage"], "New lead")  # unknown stage normalized
+        self.assertNotIn("call_attempts", calls["row"])  # untouched unless sent
+
+        with mock.patch("api.pipeline.requests.post", fake_post):
+            r = self.client.put("/v1/pipeline/abc-00670730", json={"name": "Little Sheep", "call_attempts": 3,
+                                                                   "last_contacted": "2026-11-28"})
+        self.assertEqual((calls["row"]["call_attempts"], calls["row"]["last_contacted"]), (3, "2026-11-28"))
 
         with mock.patch("api.pipeline.requests.get") as get:
             get.return_value = mock.Mock(status_code=200, json=lambda: [])

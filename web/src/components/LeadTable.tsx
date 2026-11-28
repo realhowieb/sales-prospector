@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { addToPipeline, downloadCsv, toCsv } from "@/lib/api";
 import { usePlan } from "@/lib/plan";
@@ -15,6 +15,7 @@ type Props<T> = {
   csvName: string;
   total?: number; // how many the search found (free plans see the top few)
   limited?: boolean;
+  details?: (row: T) => ReactNode; // optional "Details" toggle that opens a row underneath
 };
 
 export function ScoreBar({ value }: { value: number }) {
@@ -37,13 +38,14 @@ export function ExtLink({ href, label }: { href?: string; label?: string }) {
   );
 }
 
-export default function LeadTable<T extends Record<string, unknown>>({ rows, columns, rowId, toPipeline, csvName, total, limited }: Props<T>) {
+export default function LeadTable<T extends Record<string, unknown>>({ rows, columns, rowId, toPipeline, csvName, total, limited, details }: Props<T>) {
   const { pro } = usePlan();
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [added, setAdded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [filter, setFilter] = useState("");
+  const [open, setOpen] = useState<Set<string>>(new Set());
 
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -104,13 +106,16 @@ export default function LeadTable<T extends Record<string, unknown>>({ rows, col
               {columns.map((c) => (
                 <th key={c.key} className={c.className}>{c.label}</th>
               ))}
+              {details && <th aria-label="Details" />}
             </tr>
           </thead>
           <tbody>
             {shown.map((r) => {
               const id = rowId(r);
+              const isOpen = open.has(id);
               return (
-                <tr key={id} className={picked.has(id) ? "picked" : ""}>
+                <Fragment key={id}>
+                <tr className={picked.has(id) ? "picked" : ""}>
                   <td className="check">
                     {added.has(id) ? (
                       <span title="In your pipeline">✓</span>
@@ -124,7 +129,22 @@ export default function LeadTable<T extends Record<string, unknown>>({ rows, col
                       <div className="cell">{c.render ? c.render(r) : String(r[c.key] ?? "")}</div>
                     </td>
                   ))}
+                  {details && (
+                    <td className="nowrap">
+                      <button className="small ghost" aria-expanded={isOpen}
+                        onClick={() => setOpen((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; })}>
+                        {isOpen ? "Hide" : "Details"}
+                      </button>
+                    </td>
+                  )}
                 </tr>
+                {details && isOpen && (
+                  <tr className="details-row">
+                    <td />
+                    <td colSpan={columns.length + 1}>{details(r)}</td>
+                  </tr>
+                )}
+                </Fragment>
               );
             })}
           </tbody>
