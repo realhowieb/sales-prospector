@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import LeadTable, { ExtLink, ScoreBar, type Column } from "@/components/LeadTable";
-import { api, type Options } from "@/lib/api";
+import { api } from "@/lib/api";
 import Link from "next/link";
 import { usePlan } from "@/lib/plan";
+import { TERRITORIES, TERRITORY_NAMES } from "@/lib/territories";
 import { useTrade } from "@/lib/trades";
 
 type Row = Record<string, unknown>;
@@ -106,13 +107,15 @@ const mapCols: Column<Row>[] = [
 const DAYS: Record<Source, number[]> = { permits: [30, 60, 90, 180, 365], licenses: [90, 180, 365], news: [7, 14, 30, 60], map: [30, 60, 90, 180] };
 const DEFAULT_DAYS: Record<Source, number> = { permits: 90, licenses: 180, news: 30, map: 60 };
 
+const TERRITORY_KEY = "fk.territory";
+const CUSTOM_KEY = "fk.customCities";
+
 export default function TriggerLeads() {
   const trade = useTrade();
   const { pro } = usePlan();
-  const [opts, setOpts] = useState<Options | null>(null);
   const [total, setTotal] = useState(0);
   const [limited, setLimited] = useState(false);
-  const [territory, setTerritory] = useState("");
+  const [territory, setTerritory] = useState(TERRITORY_NAMES[0]);
   const [custom, setCustom] = useState("");
   const [source, setSource] = useState<Source>("permits");
   const [days, setDays] = useState<Record<Source, number>>(DEFAULT_DAYS);
@@ -123,19 +126,30 @@ export default function TriggerLeads() {
   const [loading, setLoading] = useState<string>("");
   const [error, setError] = useState("");
 
+  // Come back to the territory (and custom cities) the rep used last.
   useEffect(() => {
-    api<Options>("/v1/options")
-      .then((o) => {
-        setOpts(o);
-        setTerritory(Object.keys(o.territories)[0] ?? "custom");
-      })
-      .catch((e) => setError((e as Error).message));
+    try {
+      const saved = localStorage.getItem(TERRITORY_KEY);
+      if (saved && (saved === "custom" || saved in TERRITORIES)) setTerritory(saved);
+      setCustom(localStorage.getItem(CUSTOM_KEY) ?? "");
+    } catch {}
   }, []);
+
+  function pickTerritory(t: string) {
+    setTerritory(t);
+    setRows(null);
+    try { localStorage.setItem(TERRITORY_KEY, t); } catch {}
+  }
+
+  function editCustom(v: string) {
+    setCustom(v);
+    try { localStorage.setItem(CUSTOM_KEY, v); } catch {}
+  }
 
   useEffect(() => setRows(null), [trade.id]); // re-run the search for the new ranking
 
   const cities = territory === "custom" ? custom : territory;
-  const cityList = territory === "custom" ? custom.split(",").map((c) => c.trim()).filter(Boolean) : opts?.territories[territory] ?? [];
+  const cityList = territory === "custom" ? custom.split(",").map((c) => c.trim()).filter(Boolean) : TERRITORIES[territory] ?? [];
 
   async function run(contacts = false) {
     setError("");
@@ -180,8 +194,8 @@ export default function TriggerLeads() {
         <div className="controls">
           <label className="wide">
             Territory
-            <select value={territory} onChange={(e) => { setTerritory(e.target.value); setRows(null); }}>
-              {Object.keys(opts?.territories ?? {}).map((t) => (
+            <select value={territory} onChange={(e) => pickTerritory(e.target.value)}>
+              {TERRITORY_NAMES.map((t) => (
                 <option key={t}>{t}</option>
               ))}
               <option value="custom">Custom cities…</option>
@@ -190,7 +204,7 @@ export default function TriggerLeads() {
           {territory === "custom" && (
             <label className="wide">
               California cities (comma-separated)
-              <input value={custom} placeholder="Fresno, Clovis" onChange={(e) => setCustom(e.target.value)} />
+              <input value={custom} placeholder="Fresno, Clovis" onChange={(e) => editCustom(e.target.value)} />
             </label>
           )}
           <label>
