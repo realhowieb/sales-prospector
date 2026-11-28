@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
+import { accountsLoginUrl, ssoEnabled, supabase } from "@/lib/supabase";
 import { useSession } from "@/components/AuthGate";
 import { DEFAULT_TRADE, TRADES } from "@/lib/trades";
 
@@ -26,6 +26,15 @@ export default function Login() {
   // Links from the landing pages: /login/?signup=1&trade=solar
   useEffect(() => {
     const q = new URLSearchParams(location.search);
+    if (ssoEnabled) {
+      // Sign-in lives at accounts.hsfinest.com now; pass sign-up and trade through.
+      const extra: Record<string, string> = {};
+      if (q.has("signup")) extra.signup = "1";
+      const t = q.get("trade");
+      if (t && TRADES.some((x) => x.id === t)) extra.trade = t;
+      location.replace(accountsLoginUrl(`${location.origin}/`, extra));
+      return;
+    }
     if (q.has("signup")) setMode("signup");
     const t = q.get("trade");
     if (t && TRADES.some((x) => x.id === t)) setTrade(t);
@@ -55,6 +64,8 @@ export default function Login() {
       setBusy(false);
     }
   }
+
+  if (ssoEnabled) return <div className="page"><p className="muted">Taking you to HSfinest sign-in…</p></div>;
 
   return (
     <div className="auth">

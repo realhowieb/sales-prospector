@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabase";
+import { accountsLogoutUrl, ssoEnabled, supabase } from "@/lib/supabase";
 import { usePlan } from "@/lib/plan";
 import { saveTrade, TRADES, useTrade } from "@/lib/trades";
 import { useSession } from "./AuthGate";
@@ -51,6 +51,8 @@ export default function Nav() {
         <button
           className="ghost"
           onClick={async () => {
+            // With HSfinest sign-in, signing out here signs you out of every HSfinest app.
+            if (ssoEnabled) return location.assign(accountsLogoutUrl(`${location.origin}/welcome/`));
             await supabase.auth.signOut();
             router.replace("/login/");
           }}

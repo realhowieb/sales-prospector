@@ -3,7 +3,7 @@
 import type { Session } from "@supabase/supabase-js";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { authConfigured, supabase } from "@/lib/supabase";
+import { accountsLoginUrl, adoptLegacySession, authConfigured, ssoEnabled, supabase } from "@/lib/supabase";
 
 const SessionContext = createContext<Session | null>(null);
 export const useSession = () => useContext(SessionContext);
@@ -35,24 +35,35 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       if (!location.pathname.startsWith("/reset")) supabase.auth.signOut({ scope: "local" }).catch(() => {});
       finish(null);
     };
-    supabase.auth
-      .getSession()
-      .then(({ data, error }) => (error ? giveUp() : finish(data.session)))
-      .catch(giveUp);
     const timer = setTimeout(() => !settled && giveUp(), 8000);
-    const { data } = supabase.auth.onAuthStateChange((event, s) => {
-      setSession(s);
-      if (event === "INITIAL_SESSION" || event === "SIGNED_IN") finish(s);
-      if (event === "PASSWORD_RECOVERY") router.replace("/reset/");
-    });
+    let unsubscribe = () => {};
+    let cancelled = false;
+    // Move a pre-SSO session over first, so nothing decides "signed out" while that's happening.
+    adoptLegacySession()
+      .catch(() => {})
+      .then(() => {
+        if (cancelled) return;
+        const { data } = supabase.auth.onAuthStateChange((event, s) => {
+          setSession(s);
+          if (event === "INITIAL_SESSION" || event === "SIGNED_IN") finish(s);
+          if (event === "PASSWORD_RECOVERY") router.replace("/reset/");
+        });
+        unsubscribe = () => data.subscription.unsubscribe();
+        return supabase.auth.getSession().then(({ data: d, error }) => (error ? giveUp() : finish(d.session)));
+      })
+      .catch(giveUp);
     return () => {
+      cancelled = true;
       clearTimeout(timer);
-      data.subscription.unsubscribe();
+      unsubscribe();
     };
   }, [router]);
 
   useEffect(() => {
-    if (ready && !session && !isPublic) router.replace(pathname === "/" ? "/welcome/" : "/login/");
+    if (!ready || session || isPublic) return;
+    if (pathname === "/") router.replace("/welcome/");
+    else if (ssoEnabled) location.assign(accountsLoginUrl(location.href)); // sign in at accounts.hsfinest.com, come back here
+    else router.replace("/login/");
   }, [ready, session, isPublic, router, pathname]);
 
   // Marketing pages render straight away (and into the static HTML, so search engines see them).
