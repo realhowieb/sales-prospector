@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { localDate } from "@/lib/field";
 
 type Totals = { doors: number; answered: number; wins: number; answer_rate: number | null; close_rate: number | null };
 type Stats = {
@@ -29,7 +30,7 @@ export default function MyStats() {
 
   useEffect(() => {
     setS(null);
-    api<Stats>("/v1/stats", { query: { days } }).then(setS).catch((e) => setError((e as Error).message));
+    api<Stats>("/v1/stats", { query: { days, today: localDate() } }).then(setS).catch((e) => setError((e as Error).message));
   }, [days]);
 
   const max = Math.max(1, ...(s?.by_day.map((d) => d.doors) ?? [1]));

@@ -97,3 +97,23 @@ test("Saved route: check off a stop logs the visit on the lead and ticks the sto
   expect(put.body).toMatchObject({ outcome: "Talked to owner", stage: "Contacted" });
   expect(calls.find((c) => c.path === "/v1/routes/7/visit")!.body).toEqual({ stop_id: "node/101", outcome: "Talked to owner" });
 });
+
+test("An expired sign-in is renewed and the request retried, not shown as an error", async ({ page, context }) => {
+  const user = await signIn(context, { pro: true });
+  const now = Math.floor(Date.now() / 1000);
+  // Supabase's token endpoint hands back a fresh session.
+  await context.route("https://e2e.supabase.co/auth/v1/token**", (r) => r.fulfill({ status: 200, contentType: "application/json",
+    body: JSON.stringify({ access_token: "fresh.token.x", refresh_token: "r2", expires_in: 3600, expires_at: now + 3600, token_type: "bearer", user }) }));
+  let first = true;
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/stats": () => {
+      if (first) { first = false; return fail(401, "Your session expired. Sign in again."); }
+      return { today: { doors: 3, answered: 1, wins: 0, answer_rate: 33, close_rate: 0 }, week: { doors: 3, answered: 1, wins: 0, answer_rate: 33, close_rate: 0 },
+        period: { doors: 3, answered: 1, wins: 0, answer_rate: 33, close_rate: 0 }, days: 28, by_day: [], outcomes: { "Not home": 2, "Talked to owner": 1, "Come back": 0, "Not interested": 0 } };
+    },
+  });
+  await page.goto(`${FIRSTKNOCK}/stats/`);
+  await expect(page.locator(".stat").first()).toContainText("3");
+  await expect(page.getByText(/session expired/i)).toHaveCount(0);
+});
