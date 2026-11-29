@@ -21,6 +21,7 @@ export default function Sales() {
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<number | null>(null);
+  const [installing, setInstalling] = useState<{ id: number; on: string } | null>(null);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -60,6 +61,17 @@ export default function Sales() {
   const setPayout = async (p: Payout, status: Status) => {
     try {
       await api(`/v1/payday/payouts/${p.id}`, { method: "PUT", body: { status, paid_on: status === "paid" ? today() : null } });
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  /** Record the real install date: the install payment and the ones after it are re-dated from it. */
+  const saveInstalled = async (saleId: number, on: string | null) => {
+    try {
+      await api(`/v1/payday/sales/${saleId}/installed`, { method: "POST", body: { installed_on: on } });
+      setInstalling(null);
       await load();
     } catch (err) {
       setError((err as Error).message);
@@ -131,6 +143,22 @@ export default function Sales() {
                         {s.status === "paid" && s.paid_on && `on ${day(s.paid_on)}`}
                         {s.status === "pending" && s.expected_pay_date && !payouts[s.id]?.length && `due ${day(s.expected_pay_date)}`}
                       </div>
+                      {s.installed_on && (
+                        <div className="muted" style={{ fontSize: "0.78rem" }}>
+                          Installed {day(s.installed_on)}{" "}
+                          <button className="small ghost link" onClick={() => setInstalling({ id: s.id, on: s.installed_on! })}>change</button>
+                        </div>
+                      )}
+                      {installing?.id === s.id && (
+                        <div className="install-row">
+                          <label className="inline">Installed on
+                            <input type="date" value={installing.on} max={today()} onChange={(e) => setInstalling({ id: s.id, on: e.target.value })} />
+                          </label>
+                          <button className="small" disabled={!installing.on} onClick={() => saveInstalled(s.id, installing.on)}>Save</button>
+                          {s.installed_on && <button className="small ghost" onClick={() => saveInstalled(s.id, null)}>Clear</button>}
+                          <button className="small ghost" onClick={() => setInstalling(null)}>Cancel</button>
+                        </div>
+                      )}
                       {payouts[s.id]?.length ? (
                         <ul className="payout-list">
                           {payouts[s.id].map((p) => (
@@ -138,6 +166,9 @@ export default function Sales() {
                               <span>{p.label} · <b>{moneyExact(p.amount)}</b>
                                 <span className="muted"> · {p.status === "paid" ? `paid ${p.paid_on ? day(p.paid_on) : ""}` : p.status === "pending" ? (p.expected_on ? `${p.expected_on < today() ? "was due" : "due"} ${day(p.expected_on)}` : "no date") : STATUS_LABEL[p.status].toLowerCase()}</span>
                               </span>
+                              {p.status === "pending" && /install/i.test(p.label) && !s.installed_on && installing?.id !== s.id && (
+                                <button className="small ghost" title="Enter the real install date" onClick={() => setInstalling({ id: s.id, on: today() })}>Installed</button>
+                              )}
                               {p.status === "pending" && <button className="small ghost" onClick={() => setPayout(p, "paid")}>Paid</button>}
                               {p.status === "paid" && <button className="small ghost link" onClick={() => setPayout(p, "pending")} title="Not paid after all">Undo</button>}
                             </li>

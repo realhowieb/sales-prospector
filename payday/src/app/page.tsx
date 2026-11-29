@@ -74,6 +74,17 @@ export default function Dashboard() {
     }
   };
 
+  /** The job behind an install payment was installed today: Payday re-dates it (and the payments after it). */
+  const installed = async (p: Payment) => {
+    try {
+      await api(`/v1/payday/sales/${p.sale_id}/installed`, { method: "POST", body: { installed_on: today() } });
+      setNote(`Marked ${p.customer || "that sale"} installed today. Its install payment is now dated from today.`);
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
   const markPaid = async (id: number) => {
     try {
       const { sales } = await api<{ sales: Sale[] }>("/v1/payday/sales");
@@ -108,7 +119,7 @@ export default function Dashboard() {
       {error && <div className="notice error">{error}</div>}
       {note && <div className="notice ok">{note}</div>}
 
-      {timeline && <CashFlow t={timeline} onPaid={gotPayment} />}
+      {timeline && <CashFlow t={timeline} onPaid={gotPayment} onInstalled={installed} />}
 
       {s && (
         <>
@@ -141,6 +152,7 @@ export default function Dashboard() {
               ) : (
                 <p className="muted">No goal set. <Link href="/settings/">Set a monthly goal</Link> and Payday counts how many closes you need.</p>
               )}
+              {s.history.some((h) => h.earned > 0) ? (
               <div className="history" aria-label="Earned per month">
                 {s.history.map((h) => (
                   <div key={h.month} className={h.month === month ? "now" : ""}>
@@ -150,6 +162,9 @@ export default function Dashboard() {
                   </div>
                 ))}
               </div>
+              ) : (
+                <p className="muted" style={{ marginBottom: 0, fontSize: "0.85rem" }}>Your last six months show up here as a chart once you log sales.</p>
+              )}
             </section>
 
             <section className="panel">

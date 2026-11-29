@@ -108,6 +108,31 @@ test("Payday: the paycheck audit lists what's missing and downloads a CSV", asyn
   expect(download.suggestedFilename()).toMatch(/^paycheck-audit-.*\.csv$/);
 });
 
+test("Payday: enter the real install date on a sale", async ({ page, context }) => {
+  await signIn(context);
+  const sale = { id: 9, sold_on: "2026-11-24", customer: "MO's Deli & Cafe", product: "Solar", sale_amount: 20000, commission: 2000,
+    status: "pending", expected_pay_date: "2026-11-24", paid_on: null, note: "", rule_id: 6, installed_on: null as string | null };
+  const payouts = [{ id: 1, sale_id: 9, label: "At signing", amount: 200, expected_on: "2026-11-24", status: "paid", paid_on: "2026-11-24" },
+    { id: 2, sale_id: 9, label: "At install", amount: 800, expected_on: "2026-12-24", status: "pending", paid_on: null }];
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "stripe", limits: {} }),
+    "GET /v1/payday/rules": () => ({ rules: [] }),
+    "GET /v1/payday/sales": () => ({ sales: [sale], payouts }),
+    "POST /v1/payday/sales/9/installed": (c) => {
+      sale.installed_on = (c.body as { installed_on: string }).installed_on;
+      payouts[1].expected_on = sale.installed_on;
+      return sale;
+    },
+  });
+  await page.goto(`${PAYDAY}/sales/`);
+  await page.getByRole("button", { name: "Installed", exact: true }).click();
+  await page.getByLabel("Installed on").fill("2026-12-03");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Installed Dec 3")).toBeVisible();
+  await expect(page.locator(".payout-list")).toContainText("due Dec 3");
+  expect(calls.find((c) => c.method === "POST")!.body).toEqual({ installed_on: "2026-12-03" });
+});
+
 test("Crew: a rep joins with a code and lands on the leaderboard", async ({ page, context }) => {
   const user = await signIn(context, { id: "rep-9", email: "marcus@example.com" });
   let joined = false;

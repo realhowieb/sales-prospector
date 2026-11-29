@@ -68,6 +68,16 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(t["landing"]["total"], 0)
         self.assertEqual(t["cleared"]["total"], 1300)
 
+    def test_install_date_moves_the_install_payment_and_later_ones(self):
+        rule = r.clean_rule({"parts": [{"kind": "share", "amount": 10, "when": "signing", "label": "At signing"},
+                                       {"kind": "share", "amount": 40, "when": "days_after", "days": 30, "label": "At install"},
+                                       {"kind": "share", "amount": 50, "when": "days_after", "days": 60, "label": "60 days later"}]})
+        guess = r.plan(0, date(2026, 11, 24), rule, 2000)
+        self.assertEqual([p["expected_on"] for p in guess], ["2026-11-24", "2026-12-24", "2027-01-23"])
+        real = r.plan(0, date(2026, 11, 24), rule, 2000, installed_on=date(2026, 12, 10))
+        self.assertEqual([p["expected_on"] for p in real], ["2026-11-24", "2026-12-10", "2027-01-09"])
+        self.assertIsNone(r.install_index(r.clean_rule({"parts": [{"kind": "flat", "amount": 250}]})))
+
     def test_next_payday(self):
         biweekly = {"every": "biweekly", "anchor": "2026-12-04"}
         self.assertEqual(r.next_payday(date(2026, 11, 24), biweekly), date(2026, 12, 4))
@@ -161,6 +171,30 @@ class RuleRouteTests(unittest.TestCase):
                          [(200.0, "2026-11-24"), (800.0, "2026-12-24"), (1000.0, "2027-01-23")])
         self.assertEqual(missing.status_code, 422)
         self.assertIn("Enter your commission", missing.json()["detail"])
+
+    def test_installed_route_redates_pending_payments(self):
+        rule = {**r.clean_rule({"parts": [{"kind": "share", "amount": 10, "when": "signing", "label": "At signing"},
+                                          {"kind": "share", "amount": 90, "when": "days_after", "days": 30, "label": "At install"}]}), "id": 6}
+        row = {"id": 9, "customer": "Mo's Deli", "sold_on": "2026-11-24", "sale_amount": 0, "commission": 2000, "status": "pending",
+               "rule_id": 6, "installed_on": None, "paid_on": None, "expected_pay_date": "2026-11-24", "note": ""}
+        paid = [{"id": 1, "sale_id": 9, "label": "At signing", "amount": 200, "status": "paid", "paid_on": "2026-11-24"}]
+        with mock.patch.object(payday, "get_sale", return_value=row), \
+                mock.patch.object(payday, "get_rule", return_value=rule), \
+                mock.patch.object(payday, "list_payouts", return_value=paid), \
+                mock.patch.object(payday, "update_sale", side_effect=lambda s, u, i, sale: sale) as upd, \
+                mock.patch.object(payday, "delete_payouts"), mock.patch.object(payday, "set_payouts"), \
+                mock.patch.object(payday, "add_payouts") as add:
+            res = self.client.post("/v1/payday/sales/9/installed", json={"installed_on": "2026-12-03"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(upd.call_args.args[3]["installed_on"], "2026-12-03")
+        self.assertEqual([(p["label"], p["amount"], p["expected_on"]) for p in add.call_args.args[3]],
+                         [("At install", 1800.0, "2026-12-03")])  # the paid signing payment is left alone
+
+    def test_installed_route_before_migration_030(self):
+        with mock.patch.object(payday, "get_sale", return_value={"id": 9, "sold_on": "2026-11-24"}):
+            res = self.client.post("/v1/payday/sales/9/installed", json={"installed_on": "2026-12-03"})
+        self.assertEqual(res.status_code, 503)
+        self.assertIn("030", res.json()["detail"])
 
     def test_parse_route_uses_reader_first(self):
         with mock.patch.object(r, "ai_parse") as ai:

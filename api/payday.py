@@ -20,7 +20,10 @@ STATUSES = ["pending", "paid", "clawed_back", "cancelled"]
 SALE_FIELDS = ["id", "sold_on", "customer", "product", "sale_amount", "commission", "status",
                "expected_pay_date", "paid_on", "prospect_id", "note", "updated_at"]
 # Added by migrations/029_payday_payouts.sql. Until that's run, reads and writes quietly skip them.
-SALE_EXTRA = ["rule_id", "clawback_days", "deal_ref"]
+SALE_EXTRA_029 = ["rule_id", "clawback_days", "deal_ref"]   # migrations/029
+SALE_EXTRA = SALE_EXTRA_029 + ["installed_on"]                # migrations/030
+# Columns to try, newest first, so a database a migration behind keeps working with what it has.
+_SALE_TIERS = (SALE_EXTRA, SALE_EXTRA_029, [])
 PAYOUT_FIELDS = "id,sale_id,label,amount,expected_on,status,paid_on"
 DEFAULT_SETTINGS = {"monthly_goal": 0.0, "tax_rate": 25.0}
 
@@ -65,7 +68,12 @@ def _earned(sale: dict) -> float:
     return _money(sale.get("commission")) if sale.get("status") in ("pending", "paid") else 0.0
 
 
-def summarize(sales: list[dict], settings: dict, today: date, month: str | None = None) -> dict:
+def summarize(sales: list[dict], settings: dict, today: date, month: str | None = None,
+              payouts: list[dict] | None = None) -> dict:
+    """The dashboard numbers. Money paid and owed adds up payment by payment, so marking one scheduled
+    payment "Got it" moves it from owed to paid; a sale without scheduled payments counts as one."""
+    from api.payday_rules import payments  # noqa: PLC0415 (kept local: payday_rules is pure, no database code)
+    pays = payments(sales, payouts or [])
     start, end = parse_month(month, today)
     goal = _money(settings.get("monthly_goal"))
     tax_rate = max(0.0, min(100.0, float(settings.get("tax_rate") or 0)))
@@ -73,15 +81,14 @@ def summarize(sales: list[dict], settings: dict, today: date, month: str | None 
     in_month = [s for s in sales if (d := _d(s.get("sold_on"))) and start <= d <= end]
     earned = round(sum(_earned(s) for s in in_month), 2)
     closes = sum(1 for s in in_month if s.get("status") in ("pending", "paid"))
-    paid_in_month = round(sum(_money(s.get("commission")) for s in sales if s.get("status") == "paid"
-                              and (d := _d(s.get("paid_on"))) and start <= d <= end), 2)
+    paid_in_month = round(sum(p["amount"] for p in pays if p["status"] == "paid"
+                              and (d := _d(p["paid_on"])) and start <= d <= end), 2)
     clawed_in_month = round(sum(_money(s.get("commission")) for s in in_month if s.get("status") == "clawed_back"), 2)
 
-    pending = [s for s in sales if s.get("status") == "pending"]
-    owed = round(sum(_money(s.get("commission")) for s in pending), 2)
-    upcoming = sorted((s for s in pending if _d(s.get("expected_pay_date"))),
-                      key=lambda s: _d(s.get("expected_pay_date")))[:5]
-    overdue = [s for s in pending if (d := _d(s.get("expected_pay_date"))) and d < today]
+    pending = [p for p in pays if p["status"] == "pending"]
+    owed = round(sum(p["amount"] for p in pending), 2)
+    upcoming = sorted((p for p in pending if _d(p["expected_on"])), key=lambda p: _d(p["expected_on"]))[:5]
+    overdue = [p for p in pending if (d := _d(p["expected_on"])) and d < today]
 
     # Average commission per close over the last 90 days, for "closes to goal".
     recent = [s for s in sales if s.get("status") in ("pending", "paid")
@@ -97,8 +104,8 @@ def summarize(sales: list[dict], settings: dict, today: date, month: str | None 
     else:
         forecast = earned
 
-    ytd_paid = round(sum(_money(s.get("commission")) for s in sales if s.get("status") == "paid"
-                         and (d := _d(s.get("paid_on"))) and d.year == start.year), 2)
+    ytd_paid = round(sum(p["amount"] for p in pays if p["status"] == "paid"
+                         and (d := _d(p["paid_on"])) and d.year == start.year), 2)
 
     history = []
     y, m = start.year, start.month
@@ -118,7 +125,8 @@ def summarize(sales: list[dict], settings: dict, today: date, month: str | None 
         "clawed_back": clawed_in_month,
         "owed": owed,
         "overdue_count": len(overdue),
-        "upcoming": [{k: s.get(k) for k in ("id", "customer", "commission", "expected_pay_date")} for s in upcoming],
+        "upcoming": [{"id": p["sale_id"], "customer": p["customer"], "commission": p["amount"], "label": p["label"],
+                      "expected_pay_date": p["expected_on"]} for p in upcoming],
         "goal": goal,
         "goal_remaining": remaining,
         "goal_pct": round(min(earned / goal * 100, 100.0), 1) if goal else None,
@@ -161,6 +169,7 @@ def clean_sale(body: dict) -> dict:
         "deal_ref": str(body.get("deal_ref") or "")[:80] or None,
         "clawback_days": max(0, min(int(body.get("clawback_days") or 0), 365)) or None,
         "rule_id": int(body["rule_id"]) if body.get("rule_id") else None,
+        "installed_on": inst.isoformat() if (inst := _d(body.get("installed_on"))) else None,
     }
 
 
@@ -190,8 +199,17 @@ def _missing_column(r) -> bool:
     return r.status_code == 400 and ("column" in r.text.lower() or "PGRST204" in r.text or "42703" in r.text)
 
 
-def _without_extra(row: dict) -> dict:
-    return {k: v for k, v in row.items() if k not in SALE_EXTRA}
+def _without_extra(row: dict, keep: list[str] | None = None) -> dict:
+    return {k: v for k, v in row.items() if k not in SALE_EXTRA or k in (keep or [])}
+
+
+def _try_tiers(call):
+    """Run `call(extra_columns)` with the newest columns first, falling back while a column is missing."""
+    for extra in _SALE_TIERS:
+        r = call(extra)
+        if not _missing_column(r):
+            return r
+    return r
 
 
 def list_sales(settings: Settings, user: User) -> list[dict]:
@@ -199,9 +217,7 @@ def list_sales(settings: Settings, user: User) -> list[dict]:
         return requests.get(_sales_url(settings), headers=_headers(settings),
                             params={"select": ",".join(fields), "owner_user_id": f"eq.{user.id}",
                                     "order": "sold_on.desc,id.desc", "limit": "5000"}, timeout=20)
-    r = get(SALE_FIELDS + SALE_EXTRA)
-    if _missing_column(r):
-        r = get(SALE_FIELDS)
+    r = _try_tiers(lambda extra: get(SALE_FIELDS + extra))
     _check(r)
     return r.json()
 
@@ -222,9 +238,7 @@ def create_sale(settings: Settings, user: User, sale: dict, prospect_id: str | N
     def post(body):
         return requests.post(_sales_url(settings), headers=_headers(settings, {"Prefer": "return=representation"}),
                              json=[body], timeout=20)
-    r = post(row)
-    if _missing_column(r):
-        r = post(_without_extra(row))
+    r = _try_tiers(lambda extra: post(_without_extra(row, extra)))
     _check(r)
     rows = r.json()
     return {k: rows[0].get(k) for k in SALE_FIELDS + SALE_EXTRA if k in rows[0]} if rows else row
@@ -234,9 +248,7 @@ def update_sale(settings: Settings, user: User, sale_id: int, sale: dict) -> dic
     def patch(body):
         return requests.patch(_sales_url(settings), headers=_headers(settings, {"Prefer": "return=representation"}),
                               params={"id": f"eq.{sale_id}", "owner_user_id": f"eq.{user.id}"}, json=body, timeout=20)
-    r = patch(sale)
-    if _missing_column(r):
-        r = patch(_without_extra(sale))
+    r = _try_tiers(lambda extra: patch(_without_extra(sale, extra)))
     _check(r)
     rows = r.json()
     if not rows:

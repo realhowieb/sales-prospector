@@ -670,6 +670,11 @@ class PaydaySale(BaseModel):
     rule_id: int | None = None  # a payout rule: splits the commission into scheduled payments
     clawback_days: int | None = Field(None, ge=0, le=365)
     deal_ref: str = Field("", max_length=80)  # the company's deal or contract number, for paycheck audits
+    installed_on: date | None = None  # the real install date: moves the install payment (and later ones) to match
+
+
+class SaleInstalled(BaseModel):
+    installed_on: date | None = None  # blank clears it (back to the rule's guess)
 
 
 class PayoutPart(BaseModel):
@@ -739,7 +744,8 @@ def _apply_rule(settings: Settings, user: User, sale: dict, keep_labels: set[str
     rule = payday.get_rule(settings, user, sale["rule_id"])
     if prules.splits_commission(rule) and not sale.get("commission"):
         raise HTTPException(422, "Enter your commission for this sale. Your payout rule splits it into payments.")
-    planned = prules.plan(sale["sale_amount"], date.fromisoformat(sale["sold_on"]), rule, sale.get("commission") or 0)
+    installed = date.fromisoformat(sale["installed_on"]) if sale.get("installed_on") else None
+    planned = prules.plan(sale["sale_amount"], date.fromisoformat(sale["sold_on"]), rule, sale.get("commission") or 0, installed)
     sale["commission"] = round(sum(p["amount"] for p in planned), 2)
     pending = [p for p in planned if p["label"] not in (keep_labels or set())]
     if sale["status"] == "pending" and pending:
@@ -752,7 +758,21 @@ def _apply_rule(settings: Settings, user: User, sale: dict, keep_labels: set[str
 @app.put("/v1/payday/sales/{sale_id}")
 def payday_update(sale_id: int, body: PaydaySale, user: User = Depends(current_user),
                   settings: Settings = Depends(get_settings)) -> dict:
-    sale = payday.clean_sale(body.model_dump())
+    return _save_sale(settings, user, sale_id, payday.clean_sale(body.model_dump()))
+
+
+@app.post("/v1/payday/sales/{sale_id}/installed")
+def payday_installed(sale_id: int, body: SaleInstalled, user: User = Depends(current_user),
+                     settings: Settings = Depends(get_settings)) -> dict:
+    """The job was installed on this date: the install payment, and the ones after it, are re-dated from it."""
+    row = payday.get_sale(settings, user, sale_id)
+    if "installed_on" not in row:
+        raise HTTPException(503, "Run migrations/030_payday_installed.sql in Supabase to record install dates.")
+    sale = payday.clean_sale({**row, "installed_on": body.installed_on})
+    return _save_sale(settings, user, sale_id, sale)
+
+
+def _save_sale(settings: Settings, user: User, sale_id: int, sale: dict) -> dict:
     paid_labels = {p["label"] for p in payday.list_payouts(settings, user, sale_id) if p["status"] == "paid"} \
         if sale.get("rule_id") else set()
     planned = _apply_rule(settings, user, sale, paid_labels)
@@ -866,7 +886,7 @@ def payday_delete(sale_id: int, user: User = Depends(current_user),
 def payday_summary(month: str = "", today: date | None = None, user: User = Depends(current_user),
                    settings: Settings = Depends(get_settings)) -> dict:
     return payday.summarize(payday.list_sales(settings, user), payday.get_settings_row(settings, user),
-                            local_today(today), month or None)
+                            local_today(today), month or None, payday.list_payouts(settings, user))
 
 
 @app.get("/v1/payday/settings")

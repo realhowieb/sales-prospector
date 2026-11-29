@@ -139,10 +139,18 @@ def splits_commission(rule: dict) -> bool:
     return any(p["kind"] == "share" for p in rule.get("parts") or [])
 
 
-def plan(sale_amount: float, sold_on: date, rule: dict, commission: float = 0) -> list[dict]:
-    """A sale under a rule → its payments: [{label, amount, expected_on}]."""
+def install_index(rule: dict) -> int | None:
+    """The payment that waits on the install ("At install"), if the rule has one."""
+    return next((i for i, p in enumerate(rule.get("parts") or [])
+                 if p["when"] == "days_after" and "install" in (p.get("label") or "").lower()), None)
+
+
+def plan(sale_amount: float, sold_on: date, rule: dict, commission: float = 0, installed_on: date | None = None) -> list[dict]:
+    """A sale under a rule → its payments: [{label, amount, expected_on}]. Once the install date is known,
+    the install payment and the ones after it count from it instead of the rule's guess."""
     out = []
     parts = rule.get("parts") or []
+    inst = install_index(rule) if installed_on else None
     shared = 0.0
     for i, p in enumerate(parts):
         if p["kind"] == "share":
@@ -153,6 +161,8 @@ def plan(sale_amount: float, sold_on: date, rule: dict, commission: float = 0) -
         else:
             amount = round(sale_amount * p["amount"] / 100, 2) if p["kind"] == "percent" else round(p["amount"], 2)
         due = sold_on + timedelta(days=p["days"]) if p["when"] == "days_after" else sold_on
+        if inst is not None and i >= inst and p["when"] == "days_after":
+            due = installed_on + timedelta(days=max(0, p["days"] - parts[inst]["days"]))
         if p["when"] == "next_payday" and not rule.get("schedule"):
             due = sold_on
         out.append({"label": p["label"], "amount": amount, "expected_on": next_payday(due, rule.get("schedule")).isoformat()})

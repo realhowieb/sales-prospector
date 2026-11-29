@@ -122,10 +122,23 @@ class PaydayRouteTests(unittest.TestCase):
 
     def test_summary_route(self):
         with mock.patch.object(payday, "list_sales", return_value=SALES), \
+                mock.patch.object(payday, "list_payouts", return_value=[]), \
                 mock.patch.object(payday, "get_settings_row", return_value={"monthly_goal": 0, "tax_rate": 20}):
             r = self.client.get("/v1/payday/summary", params={"month": "2026-11"})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["earned"], 1000.0)
+
+    def test_one_payment_paid_moves_from_owed_to_paid(self):
+        sales = [{"id": 1, "customer": "Mo's Deli", "sold_on": "2026-11-24", "commission": 2000, "status": "pending",
+                  "expected_pay_date": "2026-11-24", "paid_on": None}]
+        payouts = [{"id": 10, "sale_id": 1, "label": "At signing", "amount": 200, "expected_on": "2026-11-24",
+                    "status": "paid", "paid_on": "2026-11-26"},
+                   {"id": 11, "sale_id": 1, "label": "At install", "amount": 800, "expected_on": "2026-11-25", "status": "pending"},
+                   {"id": 12, "sale_id": 1, "label": "60 days later", "amount": 1000, "expected_on": "2027-01-23", "status": "pending"}]
+        s = payday.summarize(sales, {"tax_rate": 25}, date(2026, 11, 29), payouts=payouts)
+        self.assertEqual((s["earned"], s["paid"], s["owed"], s["tax_set_aside"]), (2000.0, 200.0, 1800.0, 50.0))
+        self.assertEqual(s["overdue_count"], 1)  # the install payment was due Nov 25
+        self.assertEqual(s["upcoming"][0]["label"], "At install")
 
 
 if __name__ == "__main__":
