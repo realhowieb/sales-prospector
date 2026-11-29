@@ -1,0 +1,19 @@
+{
+  "name": "FirstKnock by HS Finest",
+  "short_name": "FirstKnock",
+  "description": "Find businesses opening, moving or building out, and knock first.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#111513",
+  "theme_color": "#c6432a",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Saved routes", "url": "/routes/" },
+    { "name": "My Pipeline", "url": "/pipeline/" }
+  ]
+}

@@ -18,6 +18,11 @@ Website env vars: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `
 Sign-in is Supabase Auth; every `/v1` API route needs the user's access token. Docs at `/docs` on the API.
 Lead logic is shared with the Streamlit app: `trigger_leads.py`, `discover_core.py`, `prospecting_core.py`.
 
+**Works offline and installs like an app**: FirstKnock has a web app manifest and icons (`web/public/`), so
+reps can add it to their home screen, and a service worker (`web/public/sw.js`) keeps its pages on the
+phone. It never caches the API. Saved routes keep a copy on the phone (`web/src/lib/offline.ts`). Door
+visits made without signal are queued and sent when signal returns; their knock ids mean each counts once.
+
 **Door knocks and My stats** (`/stats/`, `GET /v1/stats`, `api/visits.py`): every door visit logged from My
 Pipeline or a saved route (Not home, Talked to owner, Come back, Not interested) is also stored as a knock
 in `visit_events` ([`migrations/027_visit_events.sql`](migrations/027_visit_events.sql)), with an id from the
