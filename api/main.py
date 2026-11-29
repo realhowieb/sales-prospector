@@ -349,6 +349,9 @@ class PipelineEntry(BaseModel):
     note: str = Field("", max_length=4000)
     next_follow_up: date | None = None
     outcome: str = Field("", max_length=200)
+    # Sent only when the rep logs a call, so other edits never reset them.
+    last_contacted: date | None = None
+    call_attempts: int | None = Field(None, ge=0, le=999)
 
 
 @app.get("/v1/pipeline")
@@ -367,6 +370,11 @@ def pipeline_put(prospect_id: str, entry: PipelineEntry, user: User = Depends(cu
         raise HTTPException(402, f"Free accounts can save {billing.FREE_PIPELINE} leads. Upgrade to Pro for unlimited.")
     data = entry.model_dump()
     data["next_follow_up"] = entry.next_follow_up.isoformat() if entry.next_follow_up else None
+    for key in ("last_contacted", "call_attempts"):
+        if key not in entry.model_fields_set:
+            data.pop(key)
+    if data.get("last_contacted"):
+        data["last_contacted"] = entry.last_contacted.isoformat()
     return pipe.upsert_entry(settings, user, prospect_id, data)
 
 

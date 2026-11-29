@@ -180,3 +180,24 @@ td.wrap .cell { min-width: 240px; max-width: 420px; }
   .lp-top nav a:not(.button):first-child { display: none; }
   .lp-hero { padding-top: 24px; }
 }
+
+/* Pipeline: call list and follow-ups */
+button.small, .button.small { padding: 4px 10px; font-size: 0.82rem; }
+.stat.hot b { color: var(--accent); }
+.stat.warn b { color: var(--warn, #e0a03a); }
+.call-list { margin-bottom: 12px; display: grid; gap: 8px; }
+.call-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.call-list li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--line); }
+.call-list li > span:first-child { font-size: 0.8rem; color: var(--muted); min-width: 140px; }
+.call-list .overdue, .tag.overdue { color: var(--warn, #e0a03a); }
+.tag.today { background: var(--accent-soft); color: var(--accent); }
+.card.due { border-color: var(--accent-soft); }
+.card .quick { gap: 6px; }
+.card .calls { font-size: 0.8rem; }
+
+/* Discover: filters, details, map */
+.filters { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: flex-end; margin: 12px 0; }
+.filters .check-label { margin: 0; }
+.details-row td { background: var(--panel); }
+.details { display: grid; gap: 4px; font-size: 0.88rem; padding: 4px 0; }
+.lead-map { height: 420px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; margin: 12px 0; }

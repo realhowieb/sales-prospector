@@ -1,14 +1,29 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { api, downloadCsv, toCsv, type Options, type PipelineEntry } from "@/lib/api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, downloadCsv, parseCsv, toCsv, type Options, type PipelineEntry } from "@/lib/api";
+
+const CALL_LIST = "Call list";
+const EXPORT_COLS = ["name", "category", "stage", "next_follow_up", "last_contacted", "call_attempts", "note", "prospect_id"];
+
+/** YYYY-MM-DD in the rep's own time zone. */
+const localDate = (offsetDays = 0) => {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return d.toLocaleDateString("en-CA");
+};
+
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
 
 export default function Pipeline() {
   const [entries, setEntries] = useState<PipelineEntry[] | null>(null);
   const [stages, setStages] = useState<string[]>(["New lead", "Contacted", "Qualified", "Won", "Passed"]);
-  const [stageFilter, setStageFilter] = useState("All");
+  const [filter, setFilter] = useState("All");
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
   const [saving, setSaving] = useState<string>("");
+  const fileRef = useRef<HTMLInputElement>(null);
+  const today = localDate();
 
   useEffect(() => {
     api<Options>("/v1/options").then((o) => setStages(o.stages)).catch(() => {});
@@ -17,26 +32,46 @@ export default function Pipeline() {
       .catch((e) => setError((e as Error).message));
   }, []);
 
-  const shown = useMemo(
-    () => (entries ?? []).filter((e) => stageFilter === "All" || e.stage === stageFilter),
-    [entries, stageFilter],
-  );
+  const isDue = (e: PipelineEntry) => Boolean(e.next_follow_up && e.next_follow_up <= today);
+  const due = (entries ?? []).filter(isDue);
+  const overdue = due.filter((e) => e.next_follow_up! < today);
 
-  async function save(entry: PipelineEntry) {
+  const shown = useMemo(() => {
+    const order = new Map(stages.map((s, i) => [s, i]));
+    return (entries ?? [])
+      .filter((e) => filter === "All" || (filter === CALL_LIST ? isDue(e) : e.stage === filter))
+      .sort((a, b) =>
+        (a.next_follow_up || "9999").localeCompare(b.next_follow_up || "9999")
+        || (order.get(a.stage) ?? 99) - (order.get(b.stage) ?? 99));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entries, filter, stages, today]);
+
+  async function save(entry: PipelineEntry, extra: Partial<PipelineEntry> = {}) {
+    const next = { ...entry, ...extra };
     setSaving(entry.prospect_id);
     setError("");
     try {
-      const saved = await api<PipelineEntry>(`/v1/pipeline/${encodeURIComponent(entry.prospect_id)}`, {
-        method: "PUT",
-        body: { name: entry.name, category: entry.category, stage: entry.stage, note: entry.note, next_follow_up: entry.next_follow_up || null },
-      });
-      setEntries((prev) => (prev ?? []).map((e) => (e.prospect_id === saved.prospect_id ? { ...e, ...saved } : e)));
+      const body: Record<string, unknown> = {
+        name: next.name, category: next.category, stage: next.stage, note: next.note,
+        next_follow_up: next.next_follow_up || null,
+      };
+      if ("call_attempts" in extra) body.call_attempts = next.call_attempts ?? 0;
+      if ("last_contacted" in extra) body.last_contacted = next.last_contacted || null;
+      const saved = await api<PipelineEntry>(`/v1/pipeline/${encodeURIComponent(entry.prospect_id)}`, { method: "PUT", body });
+      setEntries((prev) => (prev ?? []).map((e) => (e.prospect_id === saved.prospect_id ? { ...e, ...next, ...saved } : e)));
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setSaving("");
     }
   }
+
+  const logCall = (e: PipelineEntry) =>
+    save(e, {
+      call_attempts: (e.call_attempts ?? 0) + 1,
+      last_contacted: today,
+      stage: e.stage === "New lead" ? "Contacted" : e.stage,
+    });
 
   async function remove(id: string) {
     if (!confirm("Remove this lead from your pipeline?")) return;
@@ -48,65 +83,146 @@ export default function Pipeline() {
     }
   }
 
+  async function importCsv(file: File) {
+    setError("");
+    setInfo("");
+    const rows = parseCsv(await file.text());
+    const usable = rows.filter((r) => (r.name || r.business || "").trim());
+    if (!usable.length) {
+      setError("That CSV has no rows with a name column. Export your pipeline first to see the expected columns.");
+      return;
+    }
+    let done = 0;
+    for (const r of usable) {
+      const name = (r.name || r.business).trim();
+      const id = (r.prospect_id || r.id || "").trim() || `import-${slug(name)}`;
+      const attempts = Number.parseInt(r.call_attempts || "", 10);
+      const body: Record<string, unknown> = {
+        name, category: r.category || "", stage: stages.includes(r.stage) ? r.stage : "New lead", note: r.note || "",
+        next_follow_up: /^\d{4}-\d{2}-\d{2}$/.test(r.next_follow_up || "") ? r.next_follow_up : null,
+      };
+      if (/^\d{4}-\d{2}-\d{2}$/.test(r.last_contacted || "")) body.last_contacted = r.last_contacted;
+      if (Number.isFinite(attempts) && attempts >= 0) body.call_attempts = Math.min(attempts, 999);
+      setInfo(`Importing ${done + 1} of ${usable.length}…`);
+      try {
+        await api(`/v1/pipeline/${encodeURIComponent(id)}`, { method: "PUT", body });
+        done++;
+      } catch (e) {
+        setError(`Stopped after ${done} of ${usable.length}: ${(e as Error).message}`);
+        break;
+      }
+    }
+    const r = await api<{ entries: PipelineEntry[] }>("/v1/pipeline").catch(() => null);
+    if (r) setEntries(r.entries);
+    setInfo(`Imported ${done} lead${done === 1 ? "" : "s"}.`);
+  }
+
   const update = (id: string, patch: Partial<PipelineEntry>) =>
     setEntries((prev) => (prev ?? []).map((e) => (e.prospect_id === id ? { ...e, ...patch } : e)));
 
   return (
     <div className="page">
       <h1>My Pipeline</h1>
-      <p className="lede">Leads you&apos;ve saved. Saved to your account, so they&apos;re here on any device.</p>
+      <p className="lede">Leads you&apos;ve saved, soonest follow-up first. Saved to your account, so they&apos;re here on any device.</p>
       {error && <div className="notice error">{error}</div>}
+      {info && <div className="notice info">{info}</div>}
       {!entries && !error && <p className="muted">Loading…</p>}
       {entries && (
         <>
           <div className="stats">
+            <div className={`stat ${due.length ? "hot" : ""}`}><b>{due.length - overdue.length}</b><span>Calls due today</span></div>
+            <div className={`stat ${overdue.length ? "warn" : ""}`}><b>{overdue.length}</b><span>Overdue</span></div>
             {stages.map((s) => (
               <div className="stat" key={s}><b>{entries.filter((e) => e.stage === s).length}</b><span>{s}</span></div>
             ))}
           </div>
+
+          {due.length > 0 && filter !== CALL_LIST && (
+            <div className="panel call-list">
+              <div className="row">
+                <b>Today&apos;s call list</b>
+                <span className="muted">{due.length} to call{overdue.length ? `, ${overdue.length} overdue` : ""}</span>
+                <span style={{ flex: 1 }} />
+                <button className="ghost" onClick={() => setFilter(CALL_LIST)}>Show only these</button>
+              </div>
+              <ul>
+                {due.slice(0, 8).map((e) => (
+                  <li key={e.prospect_id}>
+                    <span className={e.next_follow_up! < today ? "overdue" : ""}>{e.next_follow_up! < today ? `Overdue · ${e.next_follow_up}` : "Today"}</span>
+                    <b>{e.name || e.prospect_id}</b>
+                    <span className="muted">{e.stage}{e.call_attempts ? ` · ${e.call_attempts} call${e.call_attempts === 1 ? "" : "s"}` : ""}</span>
+                    <span style={{ flex: 1 }} />
+                    <button className="small" disabled={saving === e.prospect_id} onClick={() => logCall(e)}>Log call</button>
+                  </li>
+                ))}
+              </ul>
+              {due.length > 8 && <p className="muted" style={{ margin: 0 }}>…and {due.length - 8} more.</p>}
+            </div>
+          )}
+
           <div className="row" style={{ marginBottom: 12 }}>
             <label>
               Show
-              <select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)}>
+              <select value={filter} onChange={(e) => setFilter(e.target.value)}>
                 <option>All</option>
+                <option>{CALL_LIST}</option>
                 {stages.map((s) => <option key={s}>{s}</option>)}
               </select>
             </label>
             <span style={{ flex: 1 }} />
+            <input ref={fileRef} type="file" accept=".csv,text/csv" hidden
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) importCsv(f); }} />
+            <button className="ghost" onClick={() => fileRef.current?.click()}>Import CSV</button>
             <button className="ghost" disabled={!entries.length}
-              onClick={() => downloadCsv("pipeline.csv", toCsv(entries as unknown as Record<string, unknown>[], ["name", "category", "stage", "next_follow_up", "note", "prospect_id"]))}>
+              onClick={() => downloadCsv("pipeline.csv", toCsv(entries as unknown as Record<string, unknown>[], EXPORT_COLS))}>
               Download CSV
             </button>
           </div>
-          {!entries.length && <div className="notice info">No saved leads yet. Tick leads on Trigger Leads or Discover and click “Add to pipeline”.</div>}
+          {!entries.length && <div className="notice info">No saved leads yet. Tick leads on Trigger Leads or Discover and click “Add to pipeline”, or import a CSV.</div>}
+          {entries.length > 0 && !shown.length && <div className="notice info">Nothing here. {filter === CALL_LIST ? "No follow-ups are due." : ""}</div>}
           <div className="pipeline-grid">
-            {shown.map((e) => (
-              <div className="card" key={e.prospect_id}>
-                <header>
-                  <b>{e.name || e.prospect_id}</b>
-                  <span className="tag">{e.category}</span>
-                  <span style={{ flex: 1 }} />
-                  <span className="muted" style={{ fontSize: "0.8rem" }}>{e.updated_at ? `Updated ${e.updated_at.slice(0, 10)}` : ""}</span>
-                </header>
-                <div className="row">
-                  <label>
-                    Stage
-                    <select value={e.stage} onChange={(ev) => update(e.prospect_id, { stage: ev.target.value })}>
-                      {stages.map((s) => <option key={s}>{s}</option>)}
-                    </select>
-                  </label>
-                  <label>
-                    Next follow-up
-                    <input type="date" value={e.next_follow_up ?? ""} onChange={(ev) => update(e.prospect_id, { next_follow_up: ev.target.value || null })} />
-                  </label>
+            {shown.map((e) => {
+              const late = Boolean(e.next_follow_up && e.next_follow_up < today);
+              return (
+                <div className={`card ${isDue(e) ? "due" : ""}`} key={e.prospect_id}>
+                  <header>
+                    <b>{e.name || e.prospect_id}</b>
+                    <span className="tag">{e.category}</span>
+                    <span style={{ flex: 1 }} />
+                    {isDue(e) && <span className={`tag ${late ? "overdue" : "today"}`}>{late ? "Overdue" : "Call today"}</span>}
+                  </header>
+                  <div className="row">
+                    <label>
+                      Stage
+                      <select value={e.stage} onChange={(ev) => update(e.prospect_id, { stage: ev.target.value })}>
+                        {stages.map((s) => <option key={s}>{s}</option>)}
+                      </select>
+                    </label>
+                    <label>
+                      Next follow-up
+                      <input type="date" value={e.next_follow_up ?? ""} onChange={(ev) => update(e.prospect_id, { next_follow_up: ev.target.value || null })} />
+                    </label>
+                  </div>
+                  <div className="row quick">
+                    <button className="small ghost" onClick={() => save(e, { next_follow_up: localDate(1) })}>Tomorrow</button>
+                    <button className="small ghost" onClick={() => save(e, { next_follow_up: localDate(7) })}>Next week</button>
+                    <button className="small ghost" onClick={() => save(e, { next_follow_up: localDate(30) })}>In a month</button>
+                    <span style={{ flex: 1 }} />
+                    <span className="muted calls">
+                      {e.call_attempts ? `${e.call_attempts} call${e.call_attempts === 1 ? "" : "s"}` : "Not called yet"}
+                      {e.last_contacted ? ` · last ${e.last_contacted}` : ""}
+                    </span>
+                  </div>
+                  <textarea value={e.note ?? ""} onChange={(ev) => update(e.prospect_id, { note: ev.target.value })} aria-label="Notes" />
+                  <div className="row">
+                    <button disabled={saving === e.prospect_id} onClick={() => save(e)}>{saving === e.prospect_id ? "Saving…" : "Save"}</button>
+                    <button className="ghost" disabled={saving === e.prospect_id} onClick={() => logCall(e)}>Log call</button>
+                    <span style={{ flex: 1 }} />
+                    <button className="ghost" onClick={() => remove(e.prospect_id)}>Remove</button>
+                  </div>
                 </div>
-                <textarea value={e.note ?? ""} onChange={(ev) => update(e.prospect_id, { note: ev.target.value })} aria-label="Notes" />
-                <div className="row">
-                  <button disabled={saving === e.prospect_id} onClick={() => save(e)}>{saving === e.prospect_id ? "Saving…" : "Save"}</button>
-                  <button className="ghost" onClick={() => remove(e.prospect_id)}>Remove</button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </>
       )}

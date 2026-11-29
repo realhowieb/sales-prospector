@@ -1,20 +1,52 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import LeadTable, { ExtLink, ScoreBar, type Column } from "@/components/LeadTable";
+import type { MapPoint } from "@/components/LeadMap";
 import { api, type Options } from "@/lib/api";
 
+const LeadMap = dynamic(() => import("@/components/LeadMap"), { ssr: false, loading: () => <p className="muted">Loading map…</p> });
+
 type Row = Record<string, unknown>;
+
+const HEATS = ["Hot", "Warm", "Cool"] as const;
+const SORTS = { score: "Lead score", name: "Name (A–Z)", category: "Category" } as const;
+const MAP_LIMIT = 80;
 
 const cols: Column<Row>[] = [
   { key: "score", label: "Score", render: (r) => <ScoreBar value={Number(r.score)} /> },
   { key: "name", label: "Business", className: "name" },
   { key: "category", label: "Category", className: "nowrap" },
   { key: "phone", label: "Phone", className: "nowrap" },
-  { key: "website", label: "Website", render: (r) => <ExtLink href={r.website as string} /> },
+  {
+    key: "website", label: "Website",
+    render: (r) => (r.website ? <ExtLink href={r.website as string} /> : <span className="tag hot">No website</span>),
+  },
   { key: "address", label: "Address", className: "nowrap" },
   { key: "insight", label: "Why call", className: "wrap" },
 ];
+
+function Details({ r }: { r: Row }) {
+  return (
+    <div className="details">
+      {Boolean(r.why) && <div><b>Why this score:</b> {String(r.why)}</div>}
+      <div>
+        <b>{r.independent ? "Independent" : "Chain / franchise"}</b>
+        {r.city ? ` · ${String(r.city)}` : ""}
+        {r.heat ? ` · ${String(r.heat)} lead` : ""}
+      </div>
+      {Boolean(r.hours) && <div><b>Hours:</b> {String(r.hours)}</div>}
+      {Boolean(r.website) && <div><b>Website:</b> <ExtLink href={r.website as string} /></div>}
+      <div className="muted">
+        <a href={`https://www.openstreetmap.org/${String(r.id)}`} target="_blank" rel="noopener noreferrer">View on OpenStreetMap</a>
+        {" · "}
+        <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${r.name} ${r.address ?? ""} ${r.city ?? ""}`)}`}
+          target="_blank" rel="noopener noreferrer">Google Maps</a>
+      </div>
+    </div>
+  );
+}
 
 export default function Discover() {
   const [opts, setOpts] = useState<Options | null>(null);
@@ -22,12 +54,20 @@ export default function Discover() {
   const [area, setArea] = useState("");
   const [cats, setCats] = useState<string[]>([]);
   const [profile, setProfile] = useState("");
+  const [cap, setCap] = useState(200);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [total, setTotal] = useState(0);
   const [limited, setLimited] = useState(false);
   const [label, setLabel] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  // Refine: applied to the results you already have, no new search.
+  const [minScore, setMinScore] = useState(0);
+  const [noWebsite, setNoWebsite] = useState(false);
+  const [indieOnly, setIndieOnly] = useState(false);
+  const [heats, setHeats] = useState<string[]>([]);
+  const [sort, setSort] = useState<keyof typeof SORTS>("score");
+  const [showMap, setShowMap] = useState(false);
 
   useEffect(() => {
     api<Options>("/v1/options")
@@ -46,7 +86,7 @@ export default function Discover() {
     setRows(null);
     try {
       const res = await api<{ area: string; prospects: Row[]; count: number; limited?: boolean }>("/v1/discover", {
-        query: { metro, area, categories: cats.join(","), profile },
+        query: { metro, area, categories: cats.join(","), profile, cap },
       });
       setRows(res.prospects);
       setTotal(res.count);
@@ -58,6 +98,29 @@ export default function Discover() {
       setLoading(false);
     }
   }
+
+  const view = useMemo(() => {
+    const out = (rows ?? []).filter((r) =>
+      Number(r.score) >= minScore
+      && (!noWebsite || !r.website)
+      && (!indieOnly || r.independent)
+      && (!heats.length || heats.includes(String(r.heat))));
+    if (sort === "name") out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    else if (sort === "category") out.sort((a, b) => String(a.category).localeCompare(String(b.category)) || Number(b.score) - Number(a.score));
+    else out.sort((a, b) => Number(b.score) - Number(a.score));
+    return out;
+  }, [rows, minScore, noWebsite, indieOnly, heats, sort]);
+
+  const points = useMemo<MapPoint[]>(
+    () => view.slice(0, MAP_LIMIT).map((r) => ({
+      id: String(r.id), lat: Number(r.lat), lon: Number(r.lon), label: String(r.name),
+      detail: `${r.category} · score ${r.score}`, heat: String(r.heat),
+    })).filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon)),
+    [view],
+  );
+
+  const refined = minScore > 0 || noWebsite || indieOnly || heats.length > 0;
+  const avg = view.length ? Math.round(view.reduce((s, r) => s + Number(r.score), 0) / view.length) : 0;
 
   return (
     <div className="page">
@@ -82,6 +145,12 @@ export default function Discover() {
               {opts?.profiles.map((p) => <option key={p}>{p}</option>)}
             </select>
           </label>
+          <label>
+            Max results
+            <select value={cap} onChange={(e) => setCap(Number(e.target.value))}>
+              {[50, 100, 200, 400].map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
         </div>
         <div style={{ marginTop: 12 }}>
           <div className="muted" style={{ fontSize: "0.85rem", fontWeight: 600, marginBottom: 6 }}>Categories</div>
@@ -98,17 +167,64 @@ export default function Discover() {
       <div className="row" style={{ marginTop: 12 }}>
         <button disabled={!cats.length || loading} onClick={run}>{loading ? "Searching…" : "Search"}</button>
         {area && <span className="muted">Searching “{area}” instead of the metro.</span>}
+        {cap > 200 && <span className="muted">Bigger searches take longer.</span>}
       </div>
       {loading && <div className="notice info">Searching OpenStreetMap — can take up to a minute when the free map servers are busy…</div>}
       {error && <div className="notice error">{error}</div>}
       {rows && (
         <>
-          <div className="stats">
-            <div className="stat"><b>{limited ? total : rows.length}</b><span>Businesses in {label}</span></div>
-            <div className="stat"><b>{rows.filter((r) => Number(r.score) >= 70).length}</b><span>Hot (score 70+)</span></div>
-            <div className="stat"><b>{rows.filter((r) => r.phone).length}</b><span>With phone</span></div>
+          <div className="filters">
+            <label>
+              Min score
+              <select value={minScore} onChange={(e) => setMinScore(Number(e.target.value))}>
+                {[0, 40, 50, 60, 70, 80].map((n) => <option key={n} value={n}>{n ? `${n}+` : "Any"}</option>)}
+              </select>
+            </label>
+            <label>
+              Sort by
+              <select value={sort} onChange={(e) => setSort(e.target.value as keyof typeof SORTS)}>
+                {Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </label>
+            <div className="chips" role="group" aria-label="Lead heat">
+              {HEATS.map((h) => (
+                <button key={h} className={`chip ${heats.includes(h) ? "on" : ""}`}
+                  onClick={() => setHeats(heats.includes(h) ? heats.filter((x) => x !== h) : [...heats, h])}>
+                  {h}
+                </button>
+              ))}
+            </div>
+            <label className="check-label">
+              <input type="checkbox" checked={noWebsite} onChange={(e) => setNoWebsite(e.target.checked)} /> No website only
+            </label>
+            <label className="check-label">
+              <input type="checkbox" checked={indieOnly} onChange={(e) => setIndieOnly(e.target.checked)} /> Independents only
+            </label>
+            {refined && (
+              <button className="small ghost" onClick={() => { setMinScore(0); setNoWebsite(false); setIndieOnly(false); setHeats([]); }}>
+                Clear filters
+              </button>
+            )}
           </div>
-          <LeadTable rows={rows} total={total} limited={limited} columns={cols} csvName="discover.csv" rowId={(r) => String(r.id)}
+          <div className="stats">
+            <div className="stat">
+              <b>{refined ? view.length : limited ? total : rows.length}</b>
+              <span>{refined ? `Match your filters (of ${rows.length})` : `Businesses in ${label}`}</span>
+            </div>
+            <div className="stat"><b>{view.filter((r) => r.heat === "Hot").length}</b><span>Hot leads</span></div>
+            <div className="stat"><b>{view.filter((r) => !r.website).length}</b><span>No website</span></div>
+            <div className="stat"><b>{view.filter((r) => r.phone).length}</b><span>With phone</span></div>
+            <div className="stat"><b>{avg}</b><span>Average score</span></div>
+          </div>
+          <div className="row" style={{ marginBottom: 8 }}>
+            <label className="check-label">
+              <input type="checkbox" checked={showMap} disabled={!points.length} onChange={(e) => setShowMap(e.target.checked)} />
+              Show map of the top {Math.min(MAP_LIMIT, view.length)}
+            </label>
+          </div>
+          {showMap && points.length > 0 && <LeadMap points={points} />}
+          <LeadTable rows={view} columns={cols} csvName="discover.csv" rowId={(r) => String(r.id)}
+            total={total} limited={limited} details={(r) => <Details r={r} />}
             toPipeline={(r) => ({
               name: String(r.name), category: String(r.category),
               note: [r.address, r.phone, r.website].filter(Boolean).join(" · "),

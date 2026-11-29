@@ -51,6 +51,9 @@ def upsert_entry(settings: Settings, user: User, prospect_id: str, entry: dict) 
         "next_follow_up": entry.get("next_follow_up") or None,
         "outcome": entry.get("outcome", "")[:200],
     }
+    for key in ("last_contacted", "call_attempts"):  # only when sent, so other saves keep them
+        if key in entry:
+            row[key] = entry[key]
     r = requests.post(f"{settings.supabase_url}/rest/v1/pipeline_entries",
                       headers=_headers(settings, {"Prefer": "resolution=merge-duplicates,return=representation"}),
                       params={"on_conflict": "owner_email,owner_key_hash,prospect_id"}, json=[row], timeout=20)
