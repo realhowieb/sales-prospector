@@ -48,8 +48,9 @@ export async function api<T>(path: string, opts: { method?: string; query?: Reco
   return res.json() as Promise<T>;
 }
 
-export type Metric = "closes" | "leads_worked" | "leads_added" | "commission";
+export type Metric = "doors" | "closes" | "leads_worked" | "leads_added" | "commission";
 export const METRIC_LABEL: Record<Metric, string> = {
+  doors: "Doors knocked",
   closes: "Closes",
   leads_worked: "Leads worked",
   leads_added: "Leads added",
@@ -79,7 +80,7 @@ export type TeamView = Exclude<CrewView, { team: null }>;
 
 export type Row = {
   user_id: string; name: string; role: string; territory: string; rank: number;
-  leads_added: number; leads_worked: number; closes: number; commission?: number;
+  doors: number; leads_added: number; leads_worked: number; closes: number; commission?: number;
 };
 export type Board = { period: Period; start: string; end: string; metric: Metric; rows: Row[]; totals: Partial<Record<Metric, number>> };
 

@@ -282,3 +282,18 @@ table.mini th, table.mini td { padding: 4px 12px 4px 0; text-align: left; }
   .lead-table tr.details-row { padding-left: 12px; margin-top: -6px; }
   .lead-table tr.details-row td:first-child { display: none; }
 }
+
+/* My stats */
+.knock-chart { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; align-items: end; height: 160px; }
+.knock-chart > div { display: grid; grid-template-rows: 1fr auto; height: 100%; gap: 4px; text-align: center; }
+.knock-chart i { position: relative; display: block; align-self: end; background: var(--accent-soft); border-radius: 3px 3px 0 0; min-height: 2px; }
+.knock-chart em { position: absolute; left: 0; right: 0; bottom: 0; background: var(--accent); border-radius: 3px 3px 0 0; }
+.knock-chart span { font-size: 0.7rem; color: var(--muted); }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 10px; vertical-align: -1px; }
+.key.doors { background: var(--accent-soft); margin-left: 0; }
+.key.answered { background: var(--accent); }
+.outcomes { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.outcomes li { display: grid; grid-template-columns: 130px 1fr 40px; gap: 10px; align-items: center; }
+.outcomes .bar { height: 10px; background: var(--bar); border-radius: 5px; overflow: hidden; }
+.outcomes .bar span { display: block; height: 100%; background: var(--accent); }
+.outcomes b { text-align: right; }

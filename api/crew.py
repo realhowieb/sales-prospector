@@ -19,6 +19,7 @@ from api.auth import User
 from api.settings import Settings
 
 METRICS = {
+    "doors": "Doors knocked",
     "closes": "Closes",
     "leads_worked": "Leads worked",
     "leads_added": "Leads added",
@@ -52,13 +53,14 @@ def period_range(period: str, today: date) -> tuple[date, date]:
     raise HTTPException(422, "Period must be today, week or month.")
 
 
-def score(member_ids: list[str], pipeline: list[dict], sales: list[dict], start: date, end: date) -> dict[str, dict]:
+def score(member_ids: list[str], pipeline: list[dict], sales: list[dict], start: date, end: date,
+          visits: list[dict] | None = None) -> dict[str, dict]:
     """Per-member counts between start and end (inclusive).
 
     closes = Payday sales sold in the window (not cancelled or clawed back), plus FirstKnock leads won
     in the window that have no Payday sale (so a close logged in both apps counts once).
     """
-    stats = {m: {"leads_added": 0, "leads_worked": 0, "closes": 0, "commission": 0.0} for m in member_ids}
+    stats = {m: {"doors": 0, "leads_added": 0, "leads_worked": 0, "closes": 0, "commission": 0.0} for m in member_ids}
     within = lambda v: (d := _d(v)) is not None and start <= d <= end  # noqa: E731
     logged = {(s.get("owner_user_id"), s.get("prospect_id")) for s in sales if s.get("prospect_id")}
     for p in pipeline:
@@ -72,6 +74,10 @@ def score(member_ids: list[str], pipeline: list[dict], sales: list[dict], start:
         if p.get("stage") == "Won" and within(p.get("won_at")) \
                 and (p.get("owner_user_id"), p.get("prospect_id")) not in logged:
             s["closes"] += 1
+    for v in visits or []:  # door knocks (visit_events)
+        s = stats.get(v.get("owner_user_id"))
+        if s is not None and within(v.get("local_date")):
+            s["doors"] += 1
     for sale in sales:
         s = stats.get(sale.get("owner_user_id"))
         if s is None or sale.get("status") not in ("pending", "paid") or not within(sale.get("sold_on")):
@@ -110,7 +116,7 @@ def leaderboard(members: list[dict], stats: dict[str, dict], metric: str, show_m
 
 
 def totals(stats: dict[str, dict], show_money: bool) -> dict:
-    keys = ["leads_added", "leads_worked", "closes"] + (["commission"] if show_money else [])
+    keys = ["doors", "leads_added", "leads_worked", "closes"] + (["commission"] if show_money else [])
     out = {k: sum(s.get(k, 0) for s in stats.values()) for k in keys}
     if "commission" in out:
         out["commission"] = round(out["commission"], 2)

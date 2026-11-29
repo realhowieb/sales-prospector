@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { api, downloadCsv, parseCsv, toCsv, type Options, type PipelineEntry } from "@/lib/api";
-import { addressFromNote, buildIcs, downloadFile, localDate, VISITS } from "@/lib/field";
+import { addressFromNote, buildIcs, downloadFile, localDate, visitFields, VISITS } from "@/lib/field";
 
 const CALL_LIST = "Call list";
 const EXPORT_COLS = ["name", "category", "stage", "next_follow_up", "last_contacted", "call_attempts", "outcome",
@@ -56,7 +56,7 @@ export default function Pipeline() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entries, filter, stages, today]);
 
-  async function save(entry: PipelineEntry, extra: Partial<PipelineEntry> = {}) {
+  async function save(entry: PipelineEntry, extra: Partial<PipelineEntry> = {}, knock?: ReturnType<typeof visitFields>) {
     const next = { ...entry, ...extra };
     setSaving(entry.prospect_id);
     setError("");
@@ -65,6 +65,7 @@ export default function Pipeline() {
         name: next.name, category: next.category, stage: next.stage, note: (next.note ?? "").slice(0, 4000),
         next_follow_up: next.next_follow_up || null, outcome: next.outcome ?? "",
       };
+      if (knock) Object.assign(body, knock); // a door visit: also counted as a knock
       if ("call_attempts" in extra) body.call_attempts = next.call_attempts ?? 0;
       if ("last_contacted" in extra) body.last_contacted = next.last_contacted || null;
       for (const k of ["address", "phone", "lat", "lon"] as const) if (k in extra) body[k] = next[k] ?? null;
@@ -92,7 +93,7 @@ export default function Pipeline() {
       next_follow_up: v.days === null ? null : localDate(v.days),
       stage: v.stage ? v.stage(e.stage) : e.stage,
       note: `${today} · Visit: ${v.label}${e.note ? `\n${e.note}` : ""}`,
-    });
+    }, visitFields(v, "pipeline"));
 
   function exportCalendar() {
     const open = (entries ?? []).filter((e) => e.next_follow_up && e.stage !== "Won" && e.stage !== "Passed");

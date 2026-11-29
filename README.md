@@ -18,6 +18,12 @@ Website env vars: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `
 Sign-in is Supabase Auth; every `/v1` API route needs the user's access token. Docs at `/docs` on the API.
 Lead logic is shared with the Streamlit app: `trigger_leads.py`, `discover_core.py`, `prospecting_core.py`.
 
+**Door knocks and My stats** (`/stats/`, `GET /v1/stats`, `api/visits.py`): every door visit logged from My
+Pipeline or a saved route (Not home, Talked to owner, Come back, Not interested) is also stored as a knock
+in `visit_events` ([`migrations/027_visit_events.sql`](migrations/027_visit_events.sql)), with an id from the
+phone so a retry counts once. Reps see doors per day, answer rate and close rate; Crew ranks by "Doors
+knocked" and can run doors contests.
+
 **Saved knock routes** (`/routes/` on the website, `/v1/routes` on the API, `api/saved_routes.py`): a built
 route can be saved by name, reopened on any device, and worked stop by stop. Each check-off (Not home,
 Talked to owner, Come back, Not interested) is logged on the lead in My Pipeline, saving it there if it

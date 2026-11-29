@@ -66,7 +66,7 @@ export default function Leaderboard() {
       {board && (
         <>
           <div className="stats">
-            {(["closes", "leads_worked", "leads_added", ...(manager ? ["commission"] : [])] as Metric[]).map((m) => (
+            {(["doors", "closes", "leads_worked", ...(manager ? ["commission"] : ["leads_added"])] as Metric[]).map((m) => (
               <div key={m} className={`stat${m === metric ? " good" : ""}`}><b>{fmt(m, board.totals[m] ?? 0)}</b><span>Team {METRIC_LABEL[m].toLowerCase()}</span></div>
             ))}
           </div>
@@ -81,6 +81,7 @@ export default function Leaderboard() {
                     <span className="who">
                       <b>{r.name}{r.user_id === view.me.user_id && " (you)"}</b>
                       <span className="sub">
+                        {board.metric !== "doors" && <span>{r.doors ?? 0} doors</span>}
                         {board.metric !== "closes" && <span>{r.closes} closes</span>}
                         {board.metric !== "leads_worked" && <span>{r.leads_worked} worked</span>}
                         {board.metric !== "leads_added" && <span>{r.leads_added} added</span>}
@@ -117,7 +118,7 @@ export default function Leaderboard() {
                 <p className="muted">No contest running.{manager && <> <Link href="/contests/">Start one</Link> to give the team something to chase.</>}</p>
               )}
               <p className="muted" style={{ marginBottom: 0, fontSize: "0.85rem" }}>
-                Numbers come from <a href={`${FIRSTKNOCK_URL}/pipeline/`}>FirstKnock</a> (leads added, worked and won)
+                Numbers come from <a href={`${FIRSTKNOCK_URL}/pipeline/`}>FirstKnock</a> (doors knocked, leads added, worked and won)
                 and <a href={`${PAYDAY_URL}/`}>Payday</a> (sales and commission). Log your work there and it shows up here.
               </p>
             </section>
