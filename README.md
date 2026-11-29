@@ -57,6 +57,11 @@ It's a rep's own record of what they're owed, kept apart from the company's numb
   flagged), and at risk (sales still inside a clawback window).
 - **Paycheck audit** (`/audit/`): for a pay period, what should have been paid against what was, as a CSV
   or a PDF (the browser's print to PDF).
+- **Late-payment emails**: the morning after a payment's expected date passes without it marked as
+  received, the rep gets an email listing what's late (with links to mark it paid or make an audit), then a
+  weekly reminder while anything is still missing. Sent by the same daily job as the lead emails
+  (`api/payday_alerts.py`); on by default, with an off switch on Goal & taxes. Needs
+  [`migrations/031_payday_late_alerts.sql`](migrations/031_payday_late_alerts.sql).
 - **Install dates**: "Installed" on a sale (or "Installed today" on the timeline) records the real install
   date; the install payment and the ones after it are re-dated from it. Needs
   [`migrations/030_payday_installed.sql`](migrations/030_payday_installed.sql).

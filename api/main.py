@@ -26,7 +26,7 @@ GET/POST/PUT/DELETE /v1/crew · POST /v1/crew/join · POST /v1/crew/leave · POS
 PUT/DELETE /v1/crew/members/{user_id} · GET /v1/crew/leaderboard?period=today|week|month&metric=…
 GET/POST /v1/crew/contests · DELETE /v1/crew/contests/{id}
 POST /v1/crew/billing/checkout · POST /v1/crew/billing/portal   HS Finest Sales Team plan (managers)
-POST /internal/digest/run            daily scheduler (X-Digest-Secret header)
+POST /internal/digest/run            daily scheduler (X-Digest-Secret header): lead emails + Payday late-payment emails
 OpenAPI docs at /docs.
 """
 from __future__ import annotations
@@ -52,6 +52,7 @@ from api import billing, digest
 from api import account, crew, limits, payday, visits
 from api import saved_routes as sroutes
 from api import payday_rules as prules
+from api import payday_alerts
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
 from api import cache
@@ -650,7 +651,12 @@ def digest_run(x_digest_secret: str = Header(default=""), dry_run: bool = False,
                settings: Settings = Depends(get_settings)) -> dict:
     if not settings.digest_secret or not hmac.compare_digest(x_digest_secret, settings.digest_secret):
         raise HTTPException(403, "Forbidden.")
-    return digest.run_all(settings, DIGEST_LOADERS, _cities, dry_run=dry_run)
+    report = digest.run_all(settings, DIGEST_LOADERS, _cities, dry_run=dry_run)
+    try:
+        report["payday_late"] = payday_alerts.run_all(settings, dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001 — the lead emails above already went out
+        report["payday_late"] = {"failed": 1, "errors": [getattr(exc, "detail", type(exc).__name__)]}
+    return report
 
 
 # --------------------------------------------------------------------------- #
@@ -711,6 +717,7 @@ class PayoutUpdate(BaseModel):
 class PaydaySettings(BaseModel):
     monthly_goal: float = Field(0, ge=0, le=10_000_000)
     tax_rate: float = Field(25, ge=0, le=100)
+    late_alerts: bool | None = None  # email when a payment is late (None: leave as is)
 
 
 @app.get("/v1/payday/sales")
@@ -897,7 +904,7 @@ def payday_settings_get(user: User = Depends(current_user), settings: Settings =
 @app.put("/v1/payday/settings")
 def payday_settings_put(body: PaydaySettings, user: User = Depends(current_user),
                         settings: Settings = Depends(get_settings)) -> dict:
-    return payday.save_settings_row(settings, user, body.monthly_goal, body.tax_rate)
+    return payday.save_settings_row(settings, user, body.monthly_goal, body.tax_rate, body.late_alerts)
 
 
 @app.get("/v1/payday/won")

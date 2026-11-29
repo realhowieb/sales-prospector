@@ -31,4 +31,4 @@ jobs:
         run: |
           curl -fsS -m 1500 -X POST -H "X-Digest-Secret: $DIGEST_SECRET" \
             "https://api.firstknock.hsfinest.com/internal/digest/run?dry_run=$DRY_RUN" | tee report.json
-          python3 -c "import json,sys; r=json.load(open('report.json')); sys.exit(1 if r.get('failed') else 0)"
+          python3 -c "import json,sys; r=json.load(open('report.json')); sys.exit(1 if r.get('failed') or (r.get('payday_late') or {}).get('failed') else 0)"

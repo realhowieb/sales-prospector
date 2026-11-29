@@ -384,23 +384,39 @@ def delete_sale(settings: Settings, user: User, sale_id: int) -> None:
 
 
 def get_settings_row(settings: Settings, user: User) -> dict:
-    r = requests.get(f"{settings.supabase_url}/rest/v1/payday_settings", headers=_headers(settings),
-                     params={"select": "monthly_goal,tax_rate", "user_id": f"eq.{user.id}"}, timeout=20)
+    """Goal, tax rate and (after migrations/031) whether late-payment emails are on; late_alerts is None
+    before that migration, so the website can hide the switch."""
+    def get(fields):
+        return requests.get(f"{settings.supabase_url}/rest/v1/payday_settings", headers=_headers(settings),
+                            params={"select": fields, "user_id": f"eq.{user.id}"}, timeout=20)
+    r = get("monthly_goal,tax_rate,late_alerts")
+    has_alerts = not _missing_column(r)
+    if not has_alerts:
+        r = get("monthly_goal,tax_rate")
     _check(r)
     rows = r.json()
-    if not rows:
-        return dict(DEFAULT_SETTINGS)
-    return {"monthly_goal": _money(rows[0].get("monthly_goal")), "tax_rate": _money(rows[0].get("tax_rate"))}
+    row = rows[0] if rows else {**DEFAULT_SETTINGS, "late_alerts": True}
+    return {"monthly_goal": _money(row.get("monthly_goal")), "tax_rate": _money(row.get("tax_rate")),
+            "late_alerts": (row.get("late_alerts") is not False) if has_alerts else None}
 
 
-def save_settings_row(settings: Settings, user: User, monthly_goal: float, tax_rate: float) -> dict:
+def save_settings_row(settings: Settings, user: User, monthly_goal: float, tax_rate: float,
+                      late_alerts: bool | None = None) -> dict:
     row = {"user_id": user.id, "monthly_goal": _money(monthly_goal), "tax_rate": _money(tax_rate),
            "updated_at": datetime.now(timezone.utc).isoformat()}
-    r = requests.post(f"{settings.supabase_url}/rest/v1/payday_settings",
-                      headers=_headers(settings, {"Prefer": "resolution=merge-duplicates,return=representation"}),
-                      params={"on_conflict": "user_id"}, json=[row], timeout=20)
+    if late_alerts is not None:
+        row["late_alerts"] = bool(late_alerts)
+
+    def post(body):
+        return requests.post(f"{settings.supabase_url}/rest/v1/payday_settings",
+                             headers=_headers(settings, {"Prefer": "resolution=merge-duplicates,return=representation"}),
+                             params={"on_conflict": "user_id"}, json=[body], timeout=20)
+    r = post(row)
+    if _missing_column(r):  # before migrations/031
+        row.pop("late_alerts", None)
+        r = post(row)
     _check(r)
-    return {"monthly_goal": row["monthly_goal"], "tax_rate": row["tax_rate"]}
+    return {"monthly_goal": row["monthly_goal"], "tax_rate": row["tax_rate"], "late_alerts": row.get("late_alerts", late_alerts)}
 
 
 def won_not_logged(pipeline_rows: list[dict], sales: list[dict]) -> list[dict]:
