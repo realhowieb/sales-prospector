@@ -20,7 +20,10 @@ export default function Login() {
   const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
 
   useEffect(() => {
-    if (session) router.replace("/");
+    // With HS Finest sign-in the effect below leaves for accounts.hsfinest.com (which sends signed-in
+    // users straight back). Starting a client-side jump at the same time races that page load: Next
+    // then "falls back" to opening /index.txt, and Safari shows the raw page data as text.
+    if (session && !ssoEnabled) router.replace("/");
   }, [session, router]);
 
   // Links from the landing pages: /login/?signup=1&trade=solar
