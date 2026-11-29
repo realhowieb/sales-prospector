@@ -150,6 +150,46 @@ class ApiTests(unittest.TestCase):
             self.client.get("/v1/pipeline")
         self.assertEqual(get.call_args.kwargs["params"]["owner_user_id"], "eq.u-1")
 
+    def test_pipeline_location_fields_survive_a_missing_migration(self):
+        from api import pipeline as pipe
+        pipe._extra_ok.update(ok=True, checked=0.0)
+        sent = []
+        missing = mock.Mock(status_code=400, text='{"code":"PGRST204","message":"Could not find the \'lat\' column"}')
+
+        def fake_post(url, headers=None, params=None, json=None, timeout=None):
+            sent.append(dict(json[0]))
+            if "lat" in json[0]:
+                return missing
+            return mock.Mock(status_code=201, json=lambda: [dict(json[0])])
+
+        with mock.patch("api.pipeline.requests.post", fake_post):
+            r = self.client.put("/v1/pipeline/osm-1", json={"name": "Joe's Cafe", "lat": 37.4, "lon": -122.1,
+                                                            "address": "1 Main St", "won_at": "2026-11-28"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(sent), 2)  # retried without the new columns
+        self.assertNotIn("lat", sent[1])
+        self.assertEqual(sent[0]["won_at"], "2026-11-28")
+        with mock.patch("api.pipeline.requests.post", fake_post):  # remembered: no failed first try now
+            self.client.put("/v1/pipeline/osm-1", json={"name": "Joe's Cafe", "lat": 37.4, "lon": -122.1})
+        self.assertEqual(len(sent), 3)
+        pipe._extra_ok.update(ok=True, checked=0.0)
+
+    def test_openers_follow_the_trade(self):
+        rows = [{"prospect_id": "abc-1", "name": "Little Sheep", "category": "Pending license"},
+                {"prospect_id": "node/9", "name": "Joe's Cafe", "category": "cafe"}]
+        with mock.patch("api.pipeline.requests.get") as get:
+            get.return_value = mock.Mock(status_code=200, json=lambda: [dict(r) for r in rows])
+            entries = self.client.get("/v1/pipeline", params={"trade": "pos"}).json()["entries"]
+        self.assertIn("congrats on the opening", entries[0]["opener"])
+        self.assertIn("POS", entries[0]["opener"])
+        self.assertNotIn("congrats", entries[1]["opener"])  # a Discover business isn't new
+        els = [{"type": "node", "id": 9, "lat": 37.4, "lon": -122.1, "tags": {"name": "Joe's Cafe", "amenity": "cafe"}}]
+        with mock.patch.object(main, "discover_fetch", return_value=els):
+            p = self.client.get("/v1/discover", params={"metro": "Peninsula, CA", "categories": "Restaurant & Café",
+                                                        "trade": "security"}).json()["prospects"][0]
+        self.assertEqual(p["pitch"], "CCTV, burglar alarm, after-hours monitoring")
+        self.assertIn("restaurants", p["opener"])
+
 
 if __name__ == "__main__":
     unittest.main()

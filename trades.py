@@ -115,6 +115,56 @@ TRADES: dict[str, dict] = {
 }
 
 
+# Door openers: "congrats on <event>" + why it matters now for this trade + what we'd set up.
+WHY_NOW = {
+    "security": "it's easiest to run camera and alarm wiring before the walls close up",
+    "solar": "solar and EV chargers cost the least to plan before the roof and electrical are finished",
+    "hvac": "a new space is the time to set up a maintenance plan, before the first hot week",
+    "cleaning": "a post-construction clean and a recurring schedule are usually the first things a new space needs",
+    "it": "internet circuits and cabling take weeks to order, so it pays to lock them in before move-in",
+    "pos": "card processing and the POS need to be live on opening day",
+    "insurance": "coverage has to be in place before the doors open",
+    "furniture": "furniture lead times run 6–10 weeks, so the plan starts during the build-out",
+}
+PLACE = {"food": "restaurants", "retail": "shops", "hotel": "hotels", "medical": "practices", "office": "offices",
+         "lab": "labs", "fitness": "studios and gyms", "other": "businesses"}
+
+
+def _event(signal: str) -> str:
+    s = signal.lower()
+    for key, phrase in (("build", "the build-out"), ("move-in", "the move-in"), ("lease", "the new space"),
+                        ("moving", "the move"), ("hq", "the move"), ("new building", "the new building"),
+                        ("remodel", "the remodel"), ("license", "the opening"), ("opening", "the opening")):
+        if key in s:
+            return phrase
+    return "the new location"
+
+
+def opener(trade: str | None, bucket: str, signal: str = "", established: bool = False) -> str:
+    """A two-sentence door opener for this trade, kind of business and trigger.
+
+    `established` is for businesses that aren't new (Discover): no "congrats on the opening".
+    """
+    tid = trade if trade in TRADES else DEFAULT_TRADE
+    t = TRADES[tid]
+    pitch = t["pitch"].get(bucket, t["pitch"].get("other", ""))
+    why = WHY_NOW[tid]
+    if len(pitch) > 1 and pitch[1].islower():  # "Card access" -> "card access", but keep "CCTV"
+        pitch = pitch[0].lower() + pitch[1:]
+    if established:
+        return (f"Hi, I work with a lot of {PLACE.get(bucket, 'businesses')} around here on {t['sells']}. "
+                f"Most start with {pitch}. Who looks after that here?")
+    return (f"Hi, congrats on {_event(signal)}. {why[0].upper()}{why[1:]}; with {PLACE.get(bucket, 'businesses')} "
+            f"we usually start with {pitch}. Who's the right person to talk to about that?")
+
+
+def bucket_of_text(text: str) -> str:
+    """Bucket for free text (a Discover category, a saved lead's name and category)."""
+    hits = {name: len(pat.findall(text or "")) for name, pat in BUCKETS.items()}
+    best = max(hits, key=lambda n: hits[n])
+    return best if hits[best] else "other"
+
+
 def get(trade: str | None) -> dict:
     return TRADES.get(trade or DEFAULT_TRADE, TRADES[DEFAULT_TRADE])
 
@@ -165,6 +215,7 @@ def rescore(source: str, rows: list[dict], trade: str | None) -> list[dict]:
         base = float(row.get("Score") or 0)
         score = round(base * (0.55 + 0.45 * fit) + t["signals"].get(_signal(source, row), 0))
         out.append({**row, "Score": max(1, min(100, score)), "Fit": bucket,
-                    "Pitch": t["pitch"].get(bucket, t["pitch"].get("other", ""))})
+                    "Pitch": t["pitch"].get(bucket, t["pitch"].get("other", "")),
+                    "Opener": opener(trade, bucket, _signal(source, row))})
     date_key = {"permits": "Opened", "news": "Date", "map": "Added"}.get(source, "")
     return sorted(out, key=lambda r: (r["Score"], str(r.get(date_key, ""))), reverse=True)

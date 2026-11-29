@@ -11,7 +11,8 @@ const LINKS = [
   { href: "/", label: "Trigger Leads" },
   { href: "/discover/", label: "Discover" },
   { href: "/pipeline/", label: "My Pipeline" },
-  { href: "/alerts/", label: "Weekly email" },
+  { href: "/route/", label: "Route" },
+  { href: "/alerts/", label: "Lead email" },
 ];
 
 export default function Nav() {

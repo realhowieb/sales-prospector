@@ -30,6 +30,8 @@ const cols: Column<Row>[] = [
 function Details({ r }: { r: Row }) {
   return (
     <div className="details">
+      {Boolean(r.opener) && <div className="opener"><b>At the door:</b> “{String(r.opener)}”</div>}
+      {Boolean(r.pitch) && <div><b>Lead with:</b> {String(r.pitch)}</div>}
       {Boolean(r.why) && <div><b>Why this score:</b> {String(r.why)}</div>}
       <div>
         <b>{r.independent ? "Independent" : "Chain / franchise"}</b>
@@ -228,6 +230,8 @@ export default function Discover() {
             toPipeline={(r) => ({
               name: String(r.name), category: String(r.category),
               note: [r.address, r.phone, r.website].filter(Boolean).join(" · "),
+              address: [r.address, r.city].filter(Boolean).join(", "), phone: String(r.phone || ""),
+              lat: Number(r.lat), lon: Number(r.lon),
             })} />
         </>
       )}

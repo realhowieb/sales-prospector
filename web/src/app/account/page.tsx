@@ -30,7 +30,7 @@ export default function Account() {
     const tick = async () => {
       const { data } = await supabase.auth.refreshSession();
       if (data.session?.user.app_metadata?.plan === "pro") {
-        setMsg({ kind: "ok", text: "You're on Pro. Thanks! Turn on your weekly email from the Weekly email page." });
+        setMsg({ kind: "ok", text: "You're on Pro. Thanks! Turn on your lead email from the Lead email page." });
         history.replaceState(null, "", "/account/");
       } else if (++tries < 8) {
         setTimeout(tick, 2500);

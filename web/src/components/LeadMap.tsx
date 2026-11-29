@@ -7,8 +7,11 @@ export type MapPoint = { id: string; lat: number; lon: number; label: string; de
 
 const HEAT_COLOR: Record<string, string> = { Hot: "#ef6a4f", Warm: "#e0a03a", Cool: "#5b8def" };
 
-/** OpenStreetMap with one dot per lead, colored by heat. Leaflet loads only in the browser. */
-export default function LeadMap({ points }: { points: MapPoint[] }) {
+/**
+ * OpenStreetMap with one dot per lead, colored by heat. Leaflet loads only in the browser.
+ * `route` numbers the dots in order and joins them with a line (the knock route); `start` marks where it begins.
+ */
+export default function LeadMap({ points, route = false, start }: { points: MapPoint[]; route?: boolean; start?: { lat: number; lon: number } | null }) {
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -23,15 +26,26 @@ export default function LeadMap({ points }: { points: MapPoint[] }) {
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       }).addTo(map);
       const layer = L.featureGroup();
-      for (const p of points) {
+      if (route) {
+        const line = [...(start ? [start] : []), ...points].map((p) => [p.lat, p.lon] as [number, number]);
+        L.polyline(line, { color: "#d4572a", weight: 3, opacity: 0.7, dashArray: "6 6" }).addTo(layer);
+        if (start) {
+          L.circleMarker([start.lat, start.lon], { radius: 8, weight: 2, color: "#fff", fillColor: "#1d1d1f", fillOpacity: 1 })
+            .bindTooltip("Start").addTo(layer);
+        }
+      }
+      points.forEach((p, i) => {
         const tip = document.createElement("div");
         const b = document.createElement("b");
         b.textContent = p.label;
         tip.append(b, document.createElement("br"), p.detail);
-        L.circleMarker([p.lat, p.lon], {
-          radius: 7, weight: 1, color: "#000", fillColor: HEAT_COLOR[p.heat] ?? "#888", fillOpacity: 0.85,
-        }).bindTooltip(tip).addTo(layer);
-      }
+        const dot = L.circleMarker([p.lat, p.lon], {
+          radius: route ? 11 : 7, weight: 1, color: "#000", fillColor: HEAT_COLOR[p.heat] ?? "#d4572a", fillOpacity: 0.9,
+        });
+        if (route) dot.bindTooltip(String(i + 1), { permanent: true, direction: "center", className: "stop-num" }).bindPopup(tip);
+        else dot.bindTooltip(tip);
+        dot.addTo(layer);
+      });
       layer.addTo(map);
       map.fitBounds(layer.getBounds(), { padding: [24, 24], maxZoom: 15 });
     })();
@@ -39,7 +53,7 @@ export default function LeadMap({ points }: { points: MapPoint[] }) {
       cancelled = true;
       map?.remove();
     };
-  }, [points]);
+  }, [points, route, start]);
 
   return <div className="lead-map" ref={box} />;
 }

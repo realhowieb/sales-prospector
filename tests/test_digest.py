@@ -59,6 +59,7 @@ class DigestTests(unittest.TestCase):
                "seen": ["permit:26BLD-1"]}
         with mock.patch.object(digest, "due_subscriptions", return_value=[sub]), \
                 mock.patch.object(digest, "user_profile", return_value=("security", True)), \
+                mock.patch.object(digest, "_calls", return_value=[]), \
                 mock.patch.object(digest, "send_email") as send, mock.patch.object(digest, "mark_sent") as mark:
             report = digest.run_all(SETTINGS, {"permits": lambda c: [PERMIT, PERMIT2]}, lambda t: ("Palo Alto",),
                                     now=datetime(2026, 11, 30, tzinfo=timezone.utc))
@@ -68,6 +69,62 @@ class DigestTests(unittest.TestCase):
         self.assertNotIn("Rivian", send.call_args.args[3])
         self.assertEqual(mark.call_args.args[2], ["permit:26BLD-1", "permit:26BLD-2"])
         self.assertIn("Pitch:", send.call_args.args[3])
+
+
+@unittest.skipIf(digest is None, "fastapi not installed")
+class MorningEmailTests(unittest.TestCase):
+    CALLS = [{"prospect_id": "abc-1", "name": "Little Sheep", "stage": "Contacted", "category": "Restaurant",
+              "next_follow_up": "2026-11-25"},
+             {"prospect_id": "abc-2", "name": "Neko Health", "stage": "New lead", "category": "Clinic",
+              "next_follow_up": "2026-11-30"}]
+
+    def _due(self, subs, now):
+        with mock.patch("api.digest.requests.get") as get:
+            get.return_value = mock.Mock(status_code=200, json=lambda: subs)
+            return digest.due_subscriptions(SETTINGS, now)
+
+    def test_daily_every_day_weekly_on_mondays(self):
+        subs = [{"user_id": "d", "frequency": "daily"}, {"user_id": "w", "frequency": "weekly"},
+                {"user_id": "old"}]  # rows from before the migration have no frequency: weekly
+        tuesday = datetime(2026, 12, 1, 14, tzinfo=timezone.utc)
+        monday = datetime(2026, 11, 30, 14, tzinfo=timezone.utc)
+        self.assertEqual([s["user_id"] for s in self._due(subs, tuesday)], ["d"])
+        self.assertEqual([s["user_id"] for s in self._due(subs, monday)], ["d", "w", "old"])
+        recent = [{"user_id": "w", "frequency": "weekly", "last_sent_at": "2026-11-27T14:00:00+00:00"}]
+        self.assertEqual(self._due(recent, monday), [])  # weekly already went out within 6 days
+
+    def test_call_list_leads_the_email(self):
+        subject, text, body = digest.build_email("Palo Alto", {}, "https://fk.example", {}, self.CALLS,
+                                                 "daily", "2026-11-30")
+        self.assertEqual(subject, "FirstKnock: 2 calls due")
+        self.assertIn("Call list (2 due, 1 overdue)", text)
+        self.assertIn("overdue since 2026-11-25", text)
+        self.assertIn("morning email", body)
+        subject, *_ = digest.build_email("Palo Alto", {"permits": [PERMIT]}, "https://fk.example",
+                                         {"permits": 1}, self.CALLS[:1], "daily", "2026-11-30")
+        self.assertEqual(subject, "FirstKnock: 1 call due, 1 new lead today")
+
+    def test_quiet_day_is_skipped_but_weekly_still_sends(self):
+        sub = {"user_id": "u-1", "email": "rep@example.com", "territory": "Palo Alto", "sources": ["permits"],
+               "seen": ["permit:26BLD-1"], "frequency": "daily"}
+        with mock.patch.object(digest, "due_subscriptions", return_value=[sub, dict(sub, frequency="weekly")]), \
+                mock.patch.object(digest, "user_profile", return_value=("security", True)), \
+                mock.patch.object(digest, "_calls", return_value=[]), \
+                mock.patch.object(digest, "send_email") as send, mock.patch.object(digest, "mark_sent"):
+            report = digest.run_all(SETTINGS, {"permits": lambda c: [PERMIT]}, lambda t: ("Palo Alto",))
+        self.assertEqual((report["sent"], report["skipped"]), (1, 1))
+        self.assertIn("no new leads this week", send.call_args.args[2])
+
+    def test_daily_needs_the_migration(self):
+        missing = mock.Mock(status_code=400, text='{"code":"PGRST204","message":"Could not find the column"}')
+        with mock.patch("api.digest.requests.post", return_value=missing):
+            with self.assertRaises(HTTPException) as err:
+                digest.save_subscription(SETTINGS, "u-1", "rep@example.com", True, "Palo Alto", ["permits"], "daily")
+        self.assertEqual(err.exception.status_code, 503)
+        ok = mock.Mock(status_code=201, text="", json=lambda: [{"active": True}])
+        with mock.patch("api.digest.requests.post", side_effect=[missing, ok]) as post:
+            digest.save_subscription(SETTINGS, "u-1", "rep@example.com", True, "Palo Alto", ["permits"], "weekly")
+        self.assertNotIn("frequency", post.call_args.kwargs["json"][0])  # weekly saves without the new columns
 
 
 @unittest.skipIf(digest is None, "fastapi not installed")
@@ -94,7 +151,7 @@ class DigestApiTests(unittest.TestCase):
             body = self.client.get("/v1/digest").json()
         self.assertFalse(body["active"])
         self.assertEqual(body["email"], "rep@example.com")
-        with mock.patch.object(digest, "save_subscription", side_effect=lambda s, uid, em, a, t, src:
+        with mock.patch.object(digest, "save_subscription", side_effect=lambda s, uid, em, a, t, src, *rest:
                                {"active": a, "territory": t, "sources": src}) as save:
             r = self.client.put("/v1/digest", json={"active": True, "territory": "Palo Alto",
                                                      "sources": ["permits", "bogus"]})
