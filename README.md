@@ -18,6 +18,17 @@ Website env vars: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `
 Sign-in is Supabase Auth; every `/v1` API route needs the user's access token. Docs at `/docs` on the API.
 Lead logic is shared with the Streamlit app: `trigger_leads.py`, `discover_core.py`, `prospecting_core.py`.
 
+**Works offline and installs like an app**: FirstKnock has a web app manifest and icons (`web/public/`), so
+reps can add it to their home screen, and a service worker (`web/public/sw.js`) keeps its pages on the
+phone. It never caches the API. Saved routes keep a copy on the phone (`web/src/lib/offline.ts`). Door
+visits made without signal are queued and sent when signal returns; their knock ids mean each counts once.
+
+**Door knocks and My stats** (`/stats/`, `GET /v1/stats`, `api/visits.py`): every door visit logged from My
+Pipeline or a saved route (Not home, Talked to owner, Come back, Not interested) is also stored as a knock
+in `visit_events` ([`migrations/027_visit_events.sql`](migrations/027_visit_events.sql)), with an id from the
+phone so a retry counts once. Reps see doors per day, answer rate and close rate; Crew ranks by "Doors
+knocked" and can run doors contests.
+
 **Saved knock routes** (`/routes/` on the website, `/v1/routes` on the API, `api/saved_routes.py`): a built
 route can be saved by name, reopened on any device, and worked stop by stop. Each check-off (Not home,
 Talked to owner, Come back, Not interested) is logged on the lead in My Pipeline, saving it there if it
@@ -50,6 +61,16 @@ Setup:
    `NEXT_PUBLIC_ACCOUNTS_URL` and `NEXT_PUBLIC_COOKIE_DOMAIN=.hsfinest.com`, which Payday requires: it
    signs in only through accounts.hsfinest.com). Custom domain `payday.hsfinest.com`.
 4. Redeploy accounts.hsfinest.com so its app list shows Payday.
+
+## Checks
+
+- `pytest` runs the API and core logic tests.
+- [`e2e/`](e2e/) clicks through the main flows of the FirstKnock, Payday and Crew websites in a real browser
+  (Playwright), against a fake API: adding Discover leads to the pipeline, phone layout, a saved route
+  check-off, logging a Payday sale and the free limit, and joining a Crew team. Build the sites with
+  `NEXT_PUBLIC_SUPABASE_URL=https://e2e.supabase.co` (and `NEXT_PUBLIC_ACCOUNTS_URL` for Payday and Crew),
+  then `cd e2e && npm install && npx playwright test`. CI runs both on every pull request.
+- Error alerts: set `SENTRY_DSN` on the FirstKnock API (Render) to send unexpected errors to Sentry.
 
 ## Plans (HS Finest Sales Pro and Sales Team)
 
