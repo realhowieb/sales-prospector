@@ -60,6 +60,14 @@ class RuleTests(unittest.TestCase):
         with self.assertRaises(HTTPException):  # no mixing splits with % of the sale
             r.clean_rule({"parts": [{"kind": "share", "amount": 100}, {"kind": "percent", "amount": 5}]})
 
+    def test_payments_follow_a_sale_marked_paid_as_a_whole(self):
+        sales = [{"id": 1, "customer": "Mo's Deli", "status": "paid", "paid_on": "2026-11-29", "commission": 1300}]
+        payouts = [{"id": 10, "sale_id": 1, "label": "At signing", "amount": 520, "expected_on": "2026-11-29", "status": "pending"},
+                   {"id": 11, "sale_id": 1, "label": "At install", "amount": 780, "expected_on": "2026-12-29", "status": "pending"}]
+        t = r.timeline(sales, payouts, TODAY)
+        self.assertEqual(t["landing"]["total"], 0)
+        self.assertEqual(t["cleared"]["total"], 1300)
+
     def test_next_payday(self):
         biweekly = {"every": "biweekly", "anchor": "2026-12-04"}
         self.assertEqual(r.next_payday(date(2026, 11, 24), biweekly), date(2026, 12, 4))

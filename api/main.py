@@ -725,6 +725,8 @@ def payday_create(body: PaydaySale, user: User = Depends(current_user),
     created = payday.create_sale(settings, user, sale, body.prospect_id)
     if planned:
         payday.add_payouts(settings, user, created["id"], planned)
+        if sale["status"] != "pending":  # logged as already paid (or cancelled): its payments are too
+            _cascade_status(settings, user, created["id"], sale["status"], sale.get("paid_on"))
     return created
 
 

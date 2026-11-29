@@ -327,9 +327,17 @@ def payments(sales: list[dict], payouts: list[dict]) -> list[dict]:
                 "sold_on": s.get("sold_on")}
         rows = by_sale.get(s["id"])
         if rows:
-            out += [{**base, "payout_id": p["id"], "label": p.get("label") or "", "amount": _money(p.get("amount")),
-                     "expected_on": p.get("expected_on"), "status": p.get("status") or "pending", "paid_on": p.get("paid_on")}
-                    for p in rows]
+            # A payment still pending on a sale marked paid (or cancelled) as a whole follows the sale.
+            sale_status = s.get("status") or "pending"
+            def follow(p):
+                st = p.get("status") or "pending"
+                if st != "pending" or sale_status == "pending":
+                    return st, p.get("paid_on")
+                return ("paid", s.get("paid_on") or p.get("expected_on")) if sale_status == "paid" else ("cancelled", None)
+            for p in rows:
+                st, paid_on = follow(p)
+                out.append({**base, "payout_id": p["id"], "label": p.get("label") or "", "amount": _money(p.get("amount")),
+                            "expected_on": p.get("expected_on"), "status": st, "paid_on": paid_on})
         else:
             out.append({**base, "payout_id": None, "label": "Commission", "amount": _money(s.get("commission")),
                         "expected_on": s.get("expected_pay_date") or (s.get("paid_on") if s.get("status") == "paid" else None),
