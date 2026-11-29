@@ -45,6 +45,25 @@ Setup:
    signs in only through accounts.hsfinest.com). Custom domain `payday.hsfinest.com`.
 4. Redeploy accounts.hsfinest.com so its app list shows Payday.
 
+## Crew (crew.hsfinest.com): teams for sales managers
+
+*Crew by HS Finest* gives door-to-door sales managers a team: a live leaderboard (closes, leads
+worked, leads added; commission for managers only), contests with prizes, and territories. Reps join
+with a code or invite link and their HS Finest account. Numbers come from what reps already log:
+FirstKnock pipeline leads (added, worked, won) and Payday sales.
+
+| Part | Folder | Render | Address |
+|---|---|---|---|
+| API | `api/crew.py`, routes `/v1/crew/*` in `api/main.py` | the FirstKnock API above | api.firstknock.hsfinest.com |
+| Website (Next.js, static export) | `crew/` | static site · build `cd crew && npm ci && npm run build` · publish `crew/out` | crew.hsfinest.com |
+
+Setup:
+1. Supabase SQL Editor: run [`migrations/024_crew_teams.sql`](migrations/024_crew_teams.sql)
+   (also at the end of `supabase_setup.sql`).
+2. FirstKnock API on Render: add `https://crew.hsfinest.com` to `WEB_ORIGINS`.
+3. New Render static site from this repo as in the table, with the env vars in
+   [`crew/.env.example`](crew/.env.example). Custom domain `crew.hsfinest.com`.
+
 Three audiences share one workspace, chosen from the sidebar:
 
 - **🧭 Sales rep — find customers:** discover new business customers by area + category from

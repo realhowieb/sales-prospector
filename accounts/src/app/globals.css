@@ -4,6 +4,7 @@
   --fk: #a2480e; --fk-soft: #fdebdd;
   --tg: #1e4fa8; --tg-soft: #e4ecfa;
   --pd: #1f7a4d; --pd-soft: #e2f2e9;
+  --cw: #2f5bd3; --cw-soft: #e5ecfc;
   --bg: #f6f6f3;
   --panel: #ffffff;
   --text: #15171b;
@@ -25,6 +26,7 @@
     --fk: #f3a26a; --fk-soft: #3a2416;
     --tg: #8fb2f5; --tg-soft: #18264a;
     --pd: #5fd197; --pd-soft: #15301f;
+    --cw: #8aa8ff; --cw-soft: #1a2547;
     --bg: #111412;
     --panel: #191d1b;
     --text: #e8ece9;
@@ -98,6 +100,7 @@ main:has(.account) { max-width: 960px; }
 .app-icon.scanner { background: var(--scanner-soft); color: var(--scanner); }
 .app-icon.firstknock { background: var(--fk-soft); color: var(--fk); }
 .app-icon.payday { background: var(--pd-soft); color: var(--pd); }
+.app-icon.crew { background: var(--cw-soft); color: var(--cw); }
 .app-icon.tollguard { background: var(--tg-soft); color: var(--tg); }
 .status { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 0.88rem; color: var(--muted); }
 .status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; }
