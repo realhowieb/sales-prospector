@@ -282,3 +282,9 @@ table.mini th, table.mini td { padding: 4px 12px 4px 0; text-align: left; }
   .lead-table tr.details-row { padding-left: 12px; margin-top: -6px; }
   .lead-table tr.details-row td:first-child { display: none; }
 }
+
+/* First-run setup */
+.first-run { margin-bottom: 14px; border-color: var(--accent); }
+.first-run h2 { font-size: 1.2rem; }
+.first-run .step { margin: 14px 0 6px; font-weight: 600; }
+.first-run select { min-width: 260px; }

@@ -18,7 +18,7 @@ const PRO_FEATURES = [
 
 export default function Account() {
   const session = useSession();
-  const { pro, team, status } = usePlan();
+  const { pro, team, status, trialDays } = usePlan();
   const trade = useTrade();
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
@@ -91,11 +91,16 @@ export default function Account() {
           ) : (
             <div className="row" style={{ marginTop: 12 }}>
               <button disabled={Boolean(busy)} onClick={() => go("/v1/billing/checkout", { interval: "month" })}>
-                {busy ? "Opening checkout…" : `Upgrade — $${PRICES.month}/mo`}
+                {busy ? "Opening checkout…" : trialDays ? `Start ${trialDays}-day free trial` : `Upgrade — $${PRICES.month}/mo`}
               </button>
               <button className="ghost" disabled={Boolean(busy)} onClick={() => go("/v1/billing/checkout", { interval: "year" })}>
-                ${PRICES.year}/year
+                ${PRICES.year}/year{trialDays ? " after the trial" : ""}
               </button>
+              {trialDays > 0 && (
+                <p className="muted" style={{ flexBasis: "100%", margin: "4px 0 0", fontSize: "0.85rem" }}>
+                  Free for {trialDays} days, then ${PRICES.month}/month. Cancel before the trial ends from Manage billing and you won&apos;t be charged.
+                </p>
+              )}
             </div>
           )}
         </div>

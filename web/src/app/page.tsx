@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSession } from "@/components/AuthGate";
+import FirstRun from "@/components/FirstRun";
 import LeadTable, { ExtLink, ScoreBar, type Column } from "@/components/LeadTable";
 import { api } from "@/lib/api";
 import Link from "next/link";
@@ -134,6 +136,9 @@ const CUSTOM_KEY = "fk.customCities";
 export default function TriggerLeads() {
   const trade = useTrade();
   const { pro } = usePlan();
+  const session = useSession();
+  const [firstRun, setFirstRun] = useState(false);
+  const [autoRun, setAutoRun] = useState(false);
   const [total, setTotal] = useState(0);
   const [limited, setLimited] = useState(false);
   const [territory, setTerritory] = useState(TERRITORY_NAMES[0]);
@@ -152,6 +157,8 @@ export default function TriggerLeads() {
     try {
       const saved = localStorage.getItem(TERRITORY_KEY);
       if (saved && (saved === "custom" || saved in TERRITORIES)) setTerritory(saved);
+      // First visit on a new account: ask what they sell and where, once.
+      else if (!session?.user.user_metadata?.onboarded) setFirstRun(true);
       setCustom(localStorage.getItem(CUSTOM_KEY) ?? "");
     } catch {}
   }, []);
@@ -203,6 +210,13 @@ export default function TriggerLeads() {
     }
   }
 
+  // After first-run setup, run the first search straight away (once the new territory has been applied).
+  useEffect(() => {
+    if (!autoRun) return;
+    setAutoRun(false);
+    run();
+  }, [autoRun]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const current = SOURCES.find((s) => s.id === source)!;
   const count = limited ? total : rows?.length ?? 0;
 
@@ -210,6 +224,7 @@ export default function TriggerLeads() {
     <div className="page">
       <h1>Trigger Leads</h1>
       <p className="lede">Businesses opening, moving or changing hands — the moment they buy {trade.sells}. Ranked for {trade.emoji} {trade.label}.</p>
+      {firstRun && <FirstRun onDone={(t) => { pickTerritory(t); setFirstRun(false); setAutoRun(true); }} />}
 
       <div className="panel">
         <div className="controls">
