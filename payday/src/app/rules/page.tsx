@@ -48,7 +48,7 @@ function Builder({ initial, onSaved, onCancel }: { initial: PayoutRule; onSaved:
       const out = await api<{ rule: PayoutRule; description: string; source: "reader" | "ai" }>("/v1/payday/rules/parse", {
         method: "POST", body: { text: words, today: today() },
       });
-      setRule((r) => ({ ...out.rule, name: r.name || out.rule.name, id: r.id }));
+      setRule((r) => ({ ...out.rule, name: r.name, id: r.id })); // keep the name blank for the rep to fill in, not their whole sentence
       setNote({ kind: "info", text: `Filled in below${out.source === "ai" ? " (read with AI)" : ""}. Check it, then save.` });
     } catch (e) {
       setNote({ kind: "error", text: (e as Error).message });
