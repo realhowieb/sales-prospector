@@ -14,7 +14,8 @@ create table if not exists visit_events (
 );
 
 create index if not exists visit_events_owner_day_idx on visit_events(owner_user_id, local_date);
-create unique index if not exists visit_events_client_unique on visit_events(owner_user_id, client_id) where client_id is not null;
+-- (028 replaces the partial unique index this used to create, which ON CONFLICT couldn't use.)
+create unique index if not exists visit_events_owner_client_unique on visit_events(owner_user_id, client_id);
 
 alter table visit_events enable row level security;
 

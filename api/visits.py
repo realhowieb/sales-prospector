@@ -7,12 +7,15 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+import logging
+
 import requests
 
 from api.auth import User
 from api.settings import Settings
 
 OUTCOMES = ["Not home", "Talked to owner", "Come back", "Not interested"]
+log = logging.getLogger("firstknock.visits")
 ANSWERED = {"Talked to owner", "Come back", "Not interested"}  # someone came to the door
 
 
@@ -41,9 +44,40 @@ def log_visit(settings: Settings, user: User, prospect_id: str, outcome: str, lo
         r = requests.post(_url(settings), headers=_headers(settings, {"Prefer": "resolution=ignore-duplicates"}),
                           params={"on_conflict": "owner_user_id,client_id"} if row["client_id"] else None,
                           json=[row], timeout=15)
-    except requests.RequestException:
+        if r.status_code == 400 and row["client_id"] and _no_conflict_index(r):
+            # The database can't use its duplicate rule for "skip if already sent" (migration 028 fixes that):
+            # check for the same knock id ourselves, then insert plainly.
+            seen = requests.get(_url(settings), headers=_headers(settings),
+                                params={"select": "id", "owner_user_id": f"eq.{user.id}",
+                                        "client_id": f"eq.{row['client_id']}", "limit": "1"}, timeout=15)
+            if seen.status_code < 400 and seen.json():
+                return True
+            r = requests.post(_url(settings), headers=_headers(settings), json=[row], timeout=15)
+    except requests.RequestException as exc:
+        _report("Couldn't reach the database to save a door knock", exc)
         return False
-    return r.status_code < 400
+    if r.status_code >= 400:
+        _report(f"Saving a door knock failed ({r.status_code}): {r.text[:300]}")
+        return False
+    return True
+
+
+def _no_conflict_index(r) -> bool:
+    return "42P10" in r.text or "ON CONFLICT" in r.text
+
+
+def _report(message: str, exc: Exception | None = None) -> None:
+    """A knock that can't be saved must not fail the visit, but it must not vanish silently either."""
+    log.warning(message)
+    try:
+        import sentry_sdk
+
+        if exc:
+            sentry_sdk.capture_exception(exc)
+        else:
+            sentry_sdk.capture_message(message, level="warning")
+    except ImportError:
+        pass
 
 
 def list_visits(settings: Settings, user_ids: list[str], since: date) -> list[dict]:
@@ -55,9 +89,13 @@ def list_visits(settings: Settings, user_ids: list[str], since: date) -> list[di
         r = requests.get(_url(settings), headers=_headers(settings),
                          params={"select": "owner_user_id,prospect_id,outcome,local_date", "owner_user_id": owner,
                                  "local_date": f"gte.{since.isoformat()}", "limit": "50000"}, timeout=30)
-    except requests.RequestException:
+    except requests.RequestException as exc:
+        _report("Couldn't reach the database to read door knocks", exc)
         return []
-    return r.json() if r.status_code < 400 else []
+    if r.status_code >= 400:
+        _report(f"Reading door knocks failed ({r.status_code}): {r.text[:300]}")
+        return []
+    return r.json()
 
 
 def _d(value) -> date | None:
