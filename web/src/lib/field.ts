@@ -238,7 +238,7 @@ export const localDate = (offsetDays = 0) => {
  * The My Pipeline save for a door visit at a route stop. Updates the saved lead (keeping its note), or
  * saves the stop as a new lead if it isn't in the pipeline yet.
  */
-export function visitBody(stop: Stop, v: Visit, entry?: PipelineEntry): Record<string, unknown> {
+export function visitBody(stop: Stop, v: Visit, entry?: PipelineEntry, source: "pipeline" | "route" = "route"): Record<string, unknown> {
   const today = localDate();
   const stage = entry?.stage ?? "New lead";
   const earlier = entry ? entry.note ?? "" : stop.address || "";
@@ -246,8 +246,15 @@ export function visitBody(stop: Stop, v: Visit, entry?: PipelineEntry): Record<s
     name: entry?.name || stop.name, category: entry?.category ?? "", stage: v.stage ? v.stage(stage) : stage,
     note: `${today} · Visit: ${v.label}${earlier ? `\n${earlier}` : ""}`.slice(0, 4000),
     next_follow_up: v.days === null ? null : localDate(v.days), outcome: v.label, last_contacted: today,
+    ...visitFields(v, source),
   };
   if (!entry?.address && stop.address) body.address = stop.address.slice(0, 300);
   if (located(stop) && !(typeof entry?.lat === "number")) Object.assign(body, { lat: stop.lat, lon: stop.lon });
   return body;
+}
+
+/** Tells the API this save is a door knock, so it counts in My stats and Crew. The id makes a retry count once. */
+export function visitFields(v: Visit, source: "pipeline" | "route") {
+  const id = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return { visit: v.label, visit_id: id, visit_date: localDate(), visit_source: source };
 }

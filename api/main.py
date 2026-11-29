@@ -10,7 +10,8 @@ GET  /v1/leads/news                   local news about openings, leases and move
 GET  /v1/leads/new-on-map             businesses newly added to OpenStreetMap
 GET  /v1/leads/permits                commercial build-out / move-in permits (Palo Alto so far)
 GET  /v1/discover                     businesses in an area by category, scored
-GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}
+GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}   (a PUT with `visit` also records a door knock)
+GET  /v1/stats?days=28                 the rep's door knocks, answers and wins
 GET/POST /v1/routes · GET/PUT/DELETE /v1/routes/{id} · POST /v1/routes/{id}/visit   saved knock routes
 GET/PUT /v1/digest · POST /v1/digest/test   lead email settings (daily or weekly) / send a test now
 Payday (payday.hsfinest.com, commission tracking):
@@ -45,7 +46,7 @@ import permits
 import trades
 import trigger_leads
 from api import billing, digest
-from api import crew, payday
+from api import crew, payday, visits
 from api import saved_routes as sroutes
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
@@ -372,6 +373,11 @@ class PipelineEntry(BaseModel):
     # Sent only when the rep logs a call or visit, so other edits never reset them.
     last_contacted: date | None = None
     call_attempts: int | None = Field(None, ge=0, le=999)
+    # A door visit (Not home, Talked to owner, Come back, Not interested): also recorded as a knock.
+    visit: str | None = Field(None, max_length=40)
+    visit_id: str | None = Field(None, max_length=80)  # from the phone, so a retried visit counts once
+    visit_date: date | None = None  # the rep's local date
+    visit_source: Literal["pipeline", "route"] = "pipeline"
     # Where the lead is, for the knock route; sent when known. won_at is set when a lead moves to Won.
     address: str | None = Field(None, max_length=300)
     phone: str | None = Field(None, max_length=60)
@@ -415,7 +421,22 @@ def pipeline_put(prospect_id: str, entry: PipelineEntry, user: User = Depends(cu
             data.pop(key)
         elif isinstance(data[key], date):
             data[key] = data[key].isoformat()
-    return pipe.upsert_entry(settings, user, prospect_id, data)
+    for key in ("visit", "visit_id", "visit_date", "visit_source"):
+        data.pop(key, None)
+    saved = pipe.upsert_entry(settings, user, prospect_id, data)
+    if entry.visit:
+        visits.log_visit(settings, user, prospect_id, entry.visit, entry.visit_date or date.today(), entry.visit_source,
+                         entry.visit_id)
+    return saved
+
+
+@app.get("/v1/stats")
+def rep_stats(days: int = Query(28, ge=7, le=90), user: User = Depends(current_user),
+              settings: Settings = Depends(get_settings)) -> dict:
+    today = date.today()
+    start = today - timedelta(days=days - 1)
+    wins = [e for e in pipe.list_entries(settings, user) if e.get("stage") == "Won" and e.get("won_at")]
+    return visits.stats(visits.list_visits(settings, [user.id], start), wins, today, days)
 
 
 @app.delete("/v1/pipeline/{prospect_id:path}")
@@ -669,7 +690,7 @@ class CrewMemberEdit(BaseModel):
 
 class CrewContest(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
-    metric: Literal["closes", "leads_worked", "leads_added", "commission"] = "closes"
+    metric: Literal["doors", "closes", "leads_worked", "leads_added", "commission"] = "closes"
     starts_on: date
     ends_on: date
     prize: str = Field("", max_length=200)
@@ -821,7 +842,7 @@ def crew_leaderboard(period: str = "week", metric: str = "closes", user: User = 
     members = crew.list_members(settings, me["team_id"])
     ids = [m["user_id"] for m in members]
     pipeline_rows, sales = crew.team_activity(settings, ids, start)
-    stats = crew.score(ids, pipeline_rows, sales, start, end)
+    stats = crew.score(ids, pipeline_rows, sales, start, end, visits.list_visits(settings, ids, start))
     return {"period": period, "start": start.isoformat(), "end": end.isoformat(), "metric": metric,
             "rows": crew.leaderboard(members, stats, metric, manager), "totals": crew.totals(stats, manager)}
 
@@ -838,9 +859,10 @@ def crew_contests(user: User = Depends(current_user), settings: Settings = Depen
         ids = [m["user_id"] for m in members]
         since = min(crew._d(c["starts_on"]) for c in live)
         pipeline_rows, sales = crew.team_activity(settings, ids, since)
+        knocks = visits.list_visits(settings, ids, since)
         for c in live:
             start, end = crew._d(c["starts_on"]), min(crew._d(c["ends_on"]), today)
-            stats = crew.score(ids, pipeline_rows, sales, start, end) if start <= today else crew.score(ids, [], [], start, start)
+            stats = crew.score(ids, pipeline_rows, sales, start, end, knocks) if start <= today else crew.score(ids, [], [], start, start)
             rows = crew.leaderboard(members, stats, c["metric"], show_money=True)
             # Money contests: reps see the standings, not each other's dollar amounts.
             c["standings"] = [{"rank": r["rank"], "name": r["name"], "user_id": r["user_id"],
