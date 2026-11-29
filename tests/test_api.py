@@ -32,6 +32,16 @@ class ApiTests(unittest.TestCase):
         main.app.dependency_overrides.clear()
         self.assertEqual(self.client.get("/healthz").json()["ok"], True)
 
+    def test_pipeline_accepts_discover_ids_with_a_slash(self):
+        with mock.patch.object(main.pipe, "has_entry", return_value=True), \
+                mock.patch.object(main.pipe, "upsert_entry", side_effect=lambda s, u, pid, e: {"prospect_id": pid}) as up, \
+                mock.patch.object(main.pipe, "delete_entry") as de:
+            r = self.client.put("/v1/pipeline/node%2F123", json={"name": "KY's Auto Repair"})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(up.call_args.args[2], "node/123")
+            self.assertEqual(self.client.delete("/v1/pipeline/way%2F45").json(), {"deleted": "way/45"})
+        self.assertEqual(de.call_args.args[2], "way/45")
+
     def test_v1_requires_sign_in(self):
         main.app.dependency_overrides.pop(current_user)
         r = self.client.get("/v1/me")
