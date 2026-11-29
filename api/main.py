@@ -56,6 +56,23 @@ from prospecting_core import PRODUCT_PROFILES
 VERSION = "1.0.0"
 UA = discover_core.USER_AGENT
 
+def _init_error_alerts() -> None:
+    """Send unexpected errors to Sentry when SENTRY_DSN is set (Render env). No personal data is sent."""
+    import os
+
+    dsn = os.environ.get("SENTRY_DSN", "").strip()
+    if not dsn:
+        return
+    try:
+        import sentry_sdk
+    except ImportError:
+        return
+    sentry_sdk.init(dsn=dsn, environment=os.environ.get("SENTRY_ENVIRONMENT", "production"),
+                    release=f"firstknock-api@{VERSION}", send_default_pii=False, traces_sample_rate=0.0)
+    sentry_sdk.set_tag("app", "firstknock-api")
+
+
+_init_error_alerts()
 app = FastAPI(title="FirstKnock API", version=VERSION)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(

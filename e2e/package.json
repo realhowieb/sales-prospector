@@ -1,0 +1,11 @@
+{
+  "name": "hsfinest-sales-e2e",
+  "private": true,
+  "description": "Browser checks for the FirstKnock, Payday and Crew websites (built static sites + a fake API).",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}
