@@ -150,22 +150,30 @@ def parse_text(text: str, today: date) -> dict | None:
     "Flat $250 per closed account paid every other Friday". None if it can't be read confidently."""
     t = " " + re.sub(r"\s+", " ", text.lower()) + " "
     parts = []
-    for seg in re.split(r",|;|\bthen\b|\band\b(?=[^,]*(?:%|\$|\d+\s*dollars))|\bplus\b", t):
-        m = re.search(_AMOUNT, seg)
-        if not m:
-            continue
+    # One payment per amount: each runs from its amount up to the next one ("10% at signing and 40% at install
+    # 50% 30 days later" is three payments). Words before the first amount ("Flat $250...") belong to it.
+    found = list(re.finditer(_AMOUNT, t))
+    for i, m in enumerate(found):
+        seg = t[(0 if i == 0 else m.start()):(found[i + 1].start() if i + 1 < len(found) else len(t))]
         if m.group(1):
             kind, amount = "percent", float(m.group(1))
         else:
             kind, amount = "flat", float((m.group(2) or m.group(3)).replace(",", ""))
-        days = re.search(r"(\d+)\s*(day|week|month)s?\s*(?:later|after|post|out)|after\s*(\d+)\s*(day|week|month)s?", seg)
-        if days:
-            n = int(days.group(1) or days.group(3))
-            unit = days.group(2) or days.group(4)
-            event = re.search(r"\b(install\w*|inspection|activation|first (?:payment|bill|month))", seg)
-            parts.append({"kind": kind, "amount": amount, "when": "days_after",
-                          "days": n * {"day": 1, "week": 7, "month": 30}[unit],
-                          "label": f"At {event.group(1).replace('installed', 'install').replace('installation', 'install')}" if event else None})
+        event = re.search(r"\b(install\w*|inspection|activation|first (?:payment|bill|month))", seg)
+        label = f"At {event.group(1).replace('installed', 'install').replace('installation', 'install')}" if event else None
+        later = re.search(r"(\d+)\s*(day|week|month)s?\s*(later|after|post|out)", seg)
+        after = re.search(r"after\s*(\d+)\s*(day|week|month)s?", seg)
+        prev = parts[-1]["days"] if parts else 0
+        if later or after:
+            g = later or after
+            n = int(g.group(1)) * {"day": 1, "week": 7, "month": 30}[g.group(2)]
+            # "30 days later" counts from the payment before it; "after 2 months" / "30 days after the sale" from the sale.
+            relative = bool(later and later.group(3) == "later")
+            parts.append({"kind": kind, "amount": amount, "when": "days_after", "days": min(365, prev + n if relative else n),
+                          "label": label})
+        elif event:
+            # Tied to an install etc. with no delay given: 30 days is a placeholder the rep can change.
+            parts.append({"kind": kind, "amount": amount, "when": "days_after", "days": max(30, prev), "label": label})
         elif re.search(r"next pay ?(day|check)|next check", seg):
             parts.append({"kind": kind, "amount": amount, "when": "next_payday", "days": 0})
         else:

@@ -37,6 +37,11 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(c["parts"][1]["days"], 60)
         self.assertEqual(c["clawback_days"], 90)
         self.assertEqual(c["schedule"]["every"], "semimonthly")
+        d = r.parse_text("10% at signing and 40% at install 50% 30 days later", TODAY)
+        self.assertEqual([(p["amount"], p["when"], p["days"], p["label"]) for p in d["parts"]],
+                         [(10, "signing", 0, "At signing"), (40, "days_after", 30, "At install"), (50, "days_after", 60, "60 days later")])
+        e = r.parse_text("$100 upfront, $200 at install 45 days after the sale, $300 30 days later", TODAY)
+        self.assertEqual([p["days"] for p in e["parts"]], [0, 45, 75])
         self.assertIsNone(r.parse_text("whenever my manager feels like it", TODAY))
         self.assertIsNone(r.parse_text("150% of the sale", TODAY))  # not a valid percent: don't guess
 
