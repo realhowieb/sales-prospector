@@ -45,7 +45,21 @@ website to turn it on; leave them unset for FirstKnock's own sign-in pages. The 
 
 *Payday by HS Finest* tracks a door-to-door rep's commissions from close to check: every sale, what's
 still owed (and late), a monthly goal with "closes to go", a run-rate forecast, clawbacks, and how much
-to set aside for taxes. Leads marked **Won** in FirstKnock's pipeline show up in Payday to log.
+to set aside for taxes. Leads marked **Won** in FirstKnock's pipeline show up in Payday to log
+(the pipeline's **Log in Payday** button opens the form filled in).
+
+It's a rep's own record of what they're owed, kept apart from the company's numbers:
+- **Payout rules** (`/rules/`): how the company pays, set up once, either by filling in the builder or by
+  describing it in plain words ("10% at signing, 10% at install 30 days later, paid every other Friday").
+  A built-in reader handles common wording; anything else goes to Claude when `ANTHROPIC_API_KEY` is set
+  on the API (optional). Each sale is split into payments with the date each should land.
+- **Cash-flow timeline** on the dashboard: earned and cleared, landing next (grouped by payday, late ones
+  flagged), and at risk (sales still inside a clawback window).
+- **Paycheck audit** (`/audit/`): for a pay period, what should have been paid against what was, as a CSV
+  or a PDF (the browser's print to PDF).
+Logic and tests: `api/payday_rules.py`, `tests/test_payday_rules.py`. Needs
+[`migrations/029_payday_payouts.sql`](migrations/029_payday_payouts.sql). Before it's run, Payday keeps
+working without rules.
 
 | Part | Folder | Render | Address |
 |---|---|---|---|

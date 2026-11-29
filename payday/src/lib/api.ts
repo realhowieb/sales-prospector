@@ -74,6 +74,9 @@ export type Sale = {
   paid_on: string | null;
   prospect_id: string | null;
   note: string;
+  rule_id?: number | null;
+  clawback_days?: number | null;
+  deal_ref?: string | null;
 };
 
 export type SaleInput = Omit<Sale, "id" | "prospect_id"> & { prospect_id?: string | null };
@@ -124,4 +127,38 @@ export function monthLabel(ym: string): string {
 export function today(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// ---- Payout rules, scheduled payments, cash-flow timeline, paycheck audit -------------------------
+export type PartKind = "percent" | "flat";
+export type PartWhen = "signing" | "days_after" | "next_payday";
+export type PayoutPart = { label: string; kind: PartKind; amount: number; when: PartWhen; days: number };
+export type PaySchedule = { every: "weekly" | "biweekly" | "semimonthly" | "monthly"; anchor: string } | null;
+export type PayoutRule = {
+  id?: number; name: string; parts: PayoutPart[]; schedule: PaySchedule; clawback_days: number; is_default?: boolean;
+  description?: string;
+};
+
+export type Payment = {
+  sale_id: number; payout_id: number | null; customer: string; deal_ref: string; sold_on: string;
+  label: string; amount: number; expected_on: string | null; status: Status; paid_on: string | null; late?: boolean;
+};
+export type Timeline = {
+  cleared: { total: number; days: number; payments: Payment[] };
+  landing: { total: number; late_total: number; next: { date: string; total: number; late: boolean; payments: Payment[] } | null;
+    groups: { date: string; total: number; late: boolean; payments: Payment[] }[] };
+  at_risk: { total: number; sales: { sale_id: number; customer: string; deal_ref: string; until: string; days_left: number;
+    paid_at_risk: number; pending_at_risk: number }[] };
+};
+export type Audit = { start: string; end: string; rows: Payment[]; expected: number; received: number; missing: number; missing_count: number };
+export type Payout = { id: number; sale_id: number; label: string; amount: number; expected_on: string | null; status: Status; paid_on: string | null };
+
+/** The commission a rule gives for a sale amount (the server works out the dates). */
+export const ruleTotal = (rule: PayoutRule | undefined, saleAmount: number) =>
+  rule ? Math.round(rule.parts.reduce((t, p) => t + (p.kind === "percent" ? (saleAmount * p.amount) / 100 : p.amount), 0) * 100) / 100 : 0;
+
+export function shiftDays(iso: string, n: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(y, m - 1, d + n);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 }

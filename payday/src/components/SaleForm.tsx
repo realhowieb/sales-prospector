@@ -1,7 +1,11 @@
 "use client";
 
-import { useState } from "react";
-import { STATUS_LABEL, today, type SaleInput, type Status } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { api, money, ruleTotal, STATUS_LABEL, today, type PayoutRule, type SaleInput, type Status } from "@/lib/api";
+
+// Rules load once per page and are shared by every sale form on it.
+let rulesOnce: Promise<PayoutRule[]> | null = null;
+const loadRules = () => (rulesOnce ??= api<{ rules: PayoutRule[] }>("/v1/payday/rules").then((r) => r.rules).catch(() => []));
 
 export const blankSale = (): SaleInput => ({
   sold_on: today(),
@@ -13,6 +17,9 @@ export const blankSale = (): SaleInput => ({
   expected_pay_date: null,
   paid_on: null,
   note: "",
+  deal_ref: "",
+  rule_id: null,
+  clawback_days: null,
 });
 
 type Props = {
@@ -28,6 +35,15 @@ export default function SaleForm({ initial, submitLabel = "Save sale", onSave, o
   const [error, setError] = useState("");
   const set = <K extends keyof SaleInput>(k: K, v: SaleInput[K]) => setSale((s) => ({ ...s, [k]: v }));
   const num = (v: string) => (v === "" ? 0 : Math.max(0, Number(v)));
+  const [rules, setRules] = useState<PayoutRule[]>([]);
+  useEffect(() => {
+    loadRules().then((r) => {
+      setRules(r);
+      // A new sale starts on the rep's default rule.
+      if (!initial) { const d = r.find((x) => x.is_default); if (d) setSale((s) => (s.rule_id === null ? { ...s, rule_id: d.id ?? null } : s)); }
+    });
+  }, [initial]);
+  const rule = rules.find((r) => r.id === sale.rule_id);
 
   return (
     <form
@@ -58,15 +74,40 @@ export default function SaleForm({ initial, submitLabel = "Save sale", onSave, o
       <label>Sale amount ($)
         <input type="number" min="0" step="0.01" inputMode="decimal" value={sale.sale_amount || ""} onChange={(e) => set("sale_amount", num(e.target.value))} />
       </label>
-      <label>Your commission ($)
-        <input type="number" min="0" step="0.01" inputMode="decimal" value={sale.commission || ""} onChange={(e) => set("commission", num(e.target.value))} required />
-      </label>
+      {rules.length > 0 && (
+        <label>Payout rule
+          <select value={sale.rule_id ?? ""} onChange={(e) => set("rule_id", e.target.value ? Number(e.target.value) : null)}>
+            <option value="">None: I&apos;ll enter the commission</option>
+            {rules.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select>
+        </label>
+      )}
+      {rule ? (
+        <div className="rule-calc">
+          <span className="muted">Your commission</span>
+          <b>{money(ruleTotal(rule, sale.sale_amount))}</b>
+          <small className="muted">{rule.description}</small>
+        </div>
+      ) : (
+        <label>Your commission ($)
+          <input type="number" min="0" step="0.01" inputMode="decimal" value={sale.commission || ""} onChange={(e) => set("commission", num(e.target.value))} required />
+        </label>
+      )}
       <label>Status
         <select value={sale.status} onChange={(e) => set("status", e.target.value as Status)}>
           {(Object.keys(STATUS_LABEL) as Status[]).map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
         </select>
       </label>
-      {sale.status === "pending" && (
+      <label>Deal / contract # <span className="muted">(optional)</span>
+        <input value={sale.deal_ref ?? ""} onChange={(e) => set("deal_ref", e.target.value)} placeholder="For paycheck audits" maxLength={80} />
+      </label>
+      {!rule && (
+        <label>Clawback window (days)
+          <input type="number" min="0" max="365" value={sale.clawback_days || ""} placeholder="0 = none"
+            onChange={(e) => set("clawback_days", Math.max(0, Math.min(365, Number(e.target.value || 0))) || null)} />
+        </label>
+      )}
+      {sale.status === "pending" && !rule && (
         <label>Expected pay date
           <input type="date" value={sale.expected_pay_date ?? ""} onChange={(e) => set("expected_pay_date", e.target.value || null)} />
         </label>

@@ -19,6 +19,8 @@ Payday (payday.hsfinest.com, commission tracking):
 GET/POST /v1/payday/sales · PUT/DELETE /v1/payday/sales/{id}
 GET /v1/payday/summary?month=YYYY-MM · GET/PUT /v1/payday/settings
 GET /v1/payday/won                    FirstKnock leads marked Won that aren't logged yet
+GET/POST /v1/payday/rules · PUT/DELETE /v1/payday/rules/{id} · POST /v1/payday/rules/parse   payout rules
+GET /v1/payday/timeline · PUT /v1/payday/payouts/{id} · GET /v1/payday/audit?start&end
 Crew (crew.hsfinest.com, teams for sales managers):
 GET/POST/PUT/DELETE /v1/crew · POST /v1/crew/join · POST /v1/crew/leave · POST /v1/crew/code
 PUT/DELETE /v1/crew/members/{user_id} · GET /v1/crew/leaderboard?period=today|week|month&metric=…
@@ -49,6 +51,7 @@ import trigger_leads
 from api import billing, digest
 from api import account, crew, limits, payday, visits
 from api import saved_routes as sroutes
+from api import payday_rules as prules
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
 from api import cache
@@ -664,6 +667,40 @@ class PaydaySale(BaseModel):
     paid_on: date | None = None
     note: str = Field("", max_length=4000)
     prospect_id: str | None = Field(None, max_length=200)  # only used when creating, from a FirstKnock lead
+    rule_id: int | None = None  # a payout rule: splits the commission into scheduled payments
+    clawback_days: int | None = Field(None, ge=0, le=365)
+    deal_ref: str = Field("", max_length=80)  # the company's deal or contract number, for paycheck audits
+
+
+class PayoutPart(BaseModel):
+    label: str = Field("", max_length=60)
+    kind: Literal["percent", "flat"] = "percent"
+    amount: float = Field(..., gt=0, le=1_000_000)
+    when: Literal["signing", "days_after", "next_payday"] = "signing"
+    days: int = Field(0, ge=0, le=365)
+
+
+class PayoutSchedule(BaseModel):
+    every: Literal["weekly", "biweekly", "semimonthly", "monthly"]
+    anchor: date  # one known payday
+
+
+class PayoutRule(BaseModel):
+    name: str = Field("My payout rule", max_length=80)
+    parts: list[PayoutPart] = Field(..., min_length=1, max_length=6)
+    schedule: PayoutSchedule | None = None
+    clawback_days: int = Field(0, ge=0, le=365)
+    is_default: bool = False
+
+
+class RuleText(BaseModel):
+    text: str = Field(..., min_length=3, max_length=1000)
+    today: date | None = None
+
+
+class PayoutUpdate(BaseModel):
+    status: Literal["pending", "paid", "clawed_back", "cancelled"]
+    paid_on: date | None = None
 
 
 class PaydaySettings(BaseModel):
@@ -674,7 +711,7 @@ class PaydaySettings(BaseModel):
 @app.get("/v1/payday/sales")
 def payday_sales(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
     rows = payday.list_sales(settings, user)
-    return {"count": len(rows), "sales": rows, "statuses": payday.STATUSES}
+    return {"count": len(rows), "sales": rows, "statuses": payday.STATUSES, "payouts": payday.list_payouts(settings, user)}
 
 
 @app.post("/v1/payday/sales")
@@ -683,13 +720,134 @@ def payday_create(body: PaydaySale, user: User = Depends(current_user),
     if not user.pro and payday.count_logged_since(settings, user, date.today().replace(day=1)) >= billing.PAYDAY_FREE_SALES:
         raise HTTPException(402, f"Free accounts can log {billing.PAYDAY_FREE_SALES} sales a month. "
                                  f"Upgrade to {billing.PLAN_NAME} for unlimited.")
-    return payday.create_sale(settings, user, payday.clean_sale(body.model_dump()), body.prospect_id)
+    sale = payday.clean_sale(body.model_dump())
+    planned = _apply_rule(settings, user, sale)
+    created = payday.create_sale(settings, user, sale, body.prospect_id)
+    if planned:
+        payday.add_payouts(settings, user, created["id"], planned)
+    return created
+
+
+def _apply_rule(settings: Settings, user: User, sale: dict, keep_labels: set[str] | None = None) -> list[dict]:
+    """With a payout rule: the sale's commission becomes the sum of its scheduled payments, its expected pay
+    date the first of them, and its clawback window the rule's (unless set on the sale). Returns the plan."""
+    if not sale.get("rule_id"):
+        return []
+    rule = payday.get_rule(settings, user, sale["rule_id"])
+    planned = prules.plan(sale["sale_amount"], date.fromisoformat(sale["sold_on"]), rule)
+    sale["commission"] = round(sum(p["amount"] for p in planned), 2)
+    pending = [p for p in planned if p["label"] not in (keep_labels or set())]
+    if sale["status"] == "pending" and pending:
+        sale["expected_pay_date"] = min(p["expected_on"] for p in pending)
+    if not sale.get("clawback_days") and rule.get("clawback_days"):
+        sale["clawback_days"] = rule["clawback_days"]
+    return pending
 
 
 @app.put("/v1/payday/sales/{sale_id}")
 def payday_update(sale_id: int, body: PaydaySale, user: User = Depends(current_user),
                   settings: Settings = Depends(get_settings)) -> dict:
-    return payday.update_sale(settings, user, sale_id, payday.clean_sale(body.model_dump()))
+    sale = payday.clean_sale(body.model_dump())
+    paid_labels = {p["label"] for p in payday.list_payouts(settings, user, sale_id) if p["status"] == "paid"} \
+        if sale.get("rule_id") else set()
+    planned = _apply_rule(settings, user, sale, paid_labels)
+    saved = payday.update_sale(settings, user, sale_id, sale)
+    if sale.get("rule_id"):  # re-plan what hasn't been paid yet (amount, date or rule may have changed)
+        payday.delete_payouts(settings, user, sale_id, status="pending")
+        if sale["status"] == "pending":
+            payday.add_payouts(settings, user, sale_id, planned)
+    if sale.get("rule_id") or sale["status"] != "pending":
+        _cascade_status(settings, user, sale_id, sale["status"], sale.get("paid_on"))
+    return saved
+
+
+def _cascade_status(settings: Settings, user: User, sale_id: int, status: str, paid_on: str | None) -> None:
+    """Marking a whole sale paid, clawed back or cancelled carries through to its scheduled payments."""
+    if status == "paid":
+        payday.set_payouts(settings, user, sale_id, {"status": "paid", "paid_on": paid_on or date.today().isoformat()},
+                           where_status="pending")
+    elif status == "clawed_back":
+        payday.set_payouts(settings, user, sale_id, {"status": "clawed_back"}, where_status="paid")
+        payday.set_payouts(settings, user, sale_id, {"status": "cancelled"}, where_status="pending")
+    elif status == "cancelled":
+        payday.set_payouts(settings, user, sale_id, {"status": "cancelled"}, where_status="pending")
+
+
+@app.put("/v1/payday/payouts/{payout_id}")
+def payday_payout_update(payout_id: int, body: PayoutUpdate, user: User = Depends(current_user),
+                         settings: Settings = Depends(get_settings)) -> dict:
+    """Mark one scheduled payment paid (or back to pending, clawed back...). The sale follows: paid once
+    every payment is, pending while any still is."""
+    payout = payday.get_payout(settings, user, payout_id)
+    paid_on = (body.paid_on or date.today()).isoformat() if body.status == "paid" else None
+    payday.set_payouts(settings, user, payout["sale_id"], {"status": body.status, "paid_on": paid_on}, payout_id=payout_id)
+    rest = payday.list_payouts(settings, user, payout["sale_id"])
+    sale = payday.get_sale(settings, user, payout["sale_id"])
+    live = [p for p in rest if p["status"] != "cancelled"]
+    new_status = "paid" if live and all(p["status"] == "paid" for p in live) else \
+        "pending" if any(p["status"] == "pending" for p in live) else sale["status"]
+    pending_dates = sorted(p["expected_on"] for p in live if p["status"] == "pending" and p.get("expected_on"))
+    fields = {"status": new_status, "expected_pay_date": pending_dates[0] if pending_dates else sale.get("expected_pay_date"),
+              "paid_on": max((p["paid_on"] for p in live if p.get("paid_on")), default=None) if new_status == "paid" else sale.get("paid_on")}
+    payday.update_sale(settings, user, payout["sale_id"], fields)
+    return {"payouts": rest, "sale_status": new_status}
+
+
+@app.get("/v1/payday/rules")
+def payday_rules_list(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    rules = payday.list_rules(settings, user)
+    return {"rules": [{**r, "description": prules.describe(r)} for r in rules]}
+
+
+@app.post("/v1/payday/rules")
+def payday_rule_create(body: PayoutRule, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    rule = prules.clean_rule(body.model_dump(mode="json"))
+    if not payday.list_rules(settings, user):
+        rule["is_default"] = True  # a rep's first rule is the one new sales use
+    saved = payday.save_rule(settings, user, rule)
+    return {**saved, "description": prules.describe(saved)}
+
+
+@app.put("/v1/payday/rules/{rule_id}")
+def payday_rule_update(rule_id: int, body: PayoutRule, user: User = Depends(current_user),
+                       settings: Settings = Depends(get_settings)) -> dict:
+    saved = payday.save_rule(settings, user, prules.clean_rule(body.model_dump(mode="json")), rule_id)
+    return {**saved, "description": prules.describe(saved)}
+
+
+@app.delete("/v1/payday/rules/{rule_id}")
+def payday_rule_delete(rule_id: int, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    payday.delete_rule(settings, user, rule_id)
+    return {"deleted": rule_id}
+
+
+@app.post("/v1/payday/rules/parse")
+def payday_rule_parse(body: RuleText, user: User = Depends(current_user)) -> dict:
+    """Read a rule written in the rep's own words: built-in reader first (free, instant), Claude for unusual
+    wording when the server has an Anthropic key. The result fills the builder for the rep to check."""
+    today = local_today(body.today)
+    rule = prules.parse_text(body.text, today)
+    source = "reader"
+    if not rule:
+        limits.limit(f"rule-ai:{user.id}", 20, 3600, "That's a lot of rules to read in an hour. Use the builder, or try again later.")
+        rule, source = prules.ai_parse(body.text, today), "ai"
+    if not rule:
+        raise HTTPException(422, "Couldn't read that as a payout rule. Try something like "
+                                 "\"10% at signing, 10% 30 days later, paid every other Friday\" or use the builder.")
+    return {"rule": rule, "description": prules.describe(rule), "source": source}
+
+
+@app.get("/v1/payday/timeline")
+def payday_timeline(today: date | None = None, user: User = Depends(current_user),
+                    settings: Settings = Depends(get_settings)) -> dict:
+    return prules.timeline(payday.list_sales(settings, user), payday.list_payouts(settings, user), local_today(today))
+
+
+@app.get("/v1/payday/audit")
+def payday_audit(start: date, end: date, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    if end < start or (end - start).days > 120:
+        raise HTTPException(422, "Pick a period of up to four months.")
+    return prules.audit(payday.list_sales(settings, user), payday.list_payouts(settings, user), start, end)
 
 
 @app.delete("/v1/payday/sales/{sale_id}")

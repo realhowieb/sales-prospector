@@ -19,6 +19,9 @@ from api.settings import Settings
 STATUSES = ["pending", "paid", "clawed_back", "cancelled"]
 SALE_FIELDS = ["id", "sold_on", "customer", "product", "sale_amount", "commission", "status",
                "expected_pay_date", "paid_on", "prospect_id", "note", "updated_at"]
+# Added by migrations/029_payday_payouts.sql. Until that's run, reads and writes quietly skip them.
+SALE_EXTRA = ["rule_id", "clawback_days", "deal_ref"]
+PAYOUT_FIELDS = "id,sale_id,label,amount,expected_on,status,paid_on"
 DEFAULT_SETTINGS = {"monthly_goal": 0.0, "tax_rate": 25.0}
 
 
@@ -155,6 +158,9 @@ def clean_sale(body: dict) -> dict:
         "expected_pay_date": expected.isoformat() if expected else None,
         "paid_on": paid_on.isoformat() if paid_on else None,
         "note": str(body.get("note") or "")[:4000],
+        "deal_ref": str(body.get("deal_ref") or "")[:80] or None,
+        "clawback_days": max(0, min(int(body.get("clawback_days") or 0), 365)) or None,
+        "rule_id": int(body["rule_id"]) if body.get("rule_id") else None,
     }
 
 
@@ -180,10 +186,22 @@ def _sales_url(settings: Settings) -> str:
     return f"{settings.supabase_url}/rest/v1/payday_sales"
 
 
+def _missing_column(r) -> bool:
+    return r.status_code == 400 and ("column" in r.text.lower() or "PGRST204" in r.text or "42703" in r.text)
+
+
+def _without_extra(row: dict) -> dict:
+    return {k: v for k, v in row.items() if k not in SALE_EXTRA}
+
+
 def list_sales(settings: Settings, user: User) -> list[dict]:
-    r = requests.get(_sales_url(settings), headers=_headers(settings),
-                     params={"select": ",".join(SALE_FIELDS), "owner_user_id": f"eq.{user.id}",
-                             "order": "sold_on.desc,id.desc", "limit": "5000"}, timeout=20)
+    def get(fields):
+        return requests.get(_sales_url(settings), headers=_headers(settings),
+                            params={"select": ",".join(fields), "owner_user_id": f"eq.{user.id}",
+                                    "order": "sold_on.desc,id.desc", "limit": "5000"}, timeout=20)
+    r = get(SALE_FIELDS + SALE_EXTRA)
+    if _missing_column(r):
+        r = get(SALE_FIELDS)
     _check(r)
     return r.json()
 
@@ -200,21 +218,151 @@ def count_logged_since(settings: Settings, user: User, since: date) -> int:
 
 def create_sale(settings: Settings, user: User, sale: dict, prospect_id: str | None = None) -> dict:
     row = {**sale, "owner_user_id": user.id, "prospect_id": prospect_id or None}
-    r = requests.post(_sales_url(settings), headers=_headers(settings, {"Prefer": "return=representation"}),
-                      json=[row], timeout=20)
+
+    def post(body):
+        return requests.post(_sales_url(settings), headers=_headers(settings, {"Prefer": "return=representation"}),
+                             json=[body], timeout=20)
+    r = post(row)
+    if _missing_column(r):
+        r = post(_without_extra(row))
     _check(r)
     rows = r.json()
-    return {k: rows[0].get(k) for k in SALE_FIELDS} if rows else row
+    return {k: rows[0].get(k) for k in SALE_FIELDS + SALE_EXTRA if k in rows[0]} if rows else row
 
 
 def update_sale(settings: Settings, user: User, sale_id: int, sale: dict) -> dict:
-    r = requests.patch(_sales_url(settings), headers=_headers(settings, {"Prefer": "return=representation"}),
-                       params={"id": f"eq.{sale_id}", "owner_user_id": f"eq.{user.id}"}, json=sale, timeout=20)
+    def patch(body):
+        return requests.patch(_sales_url(settings), headers=_headers(settings, {"Prefer": "return=representation"}),
+                              params={"id": f"eq.{sale_id}", "owner_user_id": f"eq.{user.id}"}, json=body, timeout=20)
+    r = patch(sale)
+    if _missing_column(r):
+        r = patch(_without_extra(sale))
     _check(r)
     rows = r.json()
     if not rows:
         raise HTTPException(404, "Sale not found.")
-    return {k: rows[0].get(k) for k in SALE_FIELDS}
+    return {k: rows[0].get(k) for k in SALE_FIELDS + SALE_EXTRA if k in rows[0]}
+
+
+def get_sale(settings: Settings, user: User, sale_id: int) -> dict:
+    r = requests.get(_sales_url(settings), headers=_headers(settings),
+                     params={"select": "*", "id": f"eq.{sale_id}", "owner_user_id": f"eq.{user.id}"}, timeout=20)
+    _check(r)
+    rows = r.json()
+    if not rows:
+        raise HTTPException(404, "Sale not found.")
+    return rows[0]
+
+
+# ---- Payout rules and scheduled payments (migrations/029) ------------------------------------------
+def _table(settings: Settings, name: str) -> str:
+    return f"{settings.supabase_url}/rest/v1/{name}"
+
+
+def _not_set_up(r) -> bool:
+    return r.status_code == 404 or (r.status_code == 400 and ("does not exist" in r.text or "PGRST205" in r.text))
+
+
+def list_rules(settings: Settings, user: User) -> list[dict]:
+    r = requests.get(_table(settings, "payday_rules"), headers=_headers(settings),
+                     params={"select": "id,name,parts,schedule,clawback_days,is_default", "owner_user_id": f"eq.{user.id}",
+                             "order": "is_default.desc,id.asc"}, timeout=20)
+    if _not_set_up(r):
+        return []
+    _check(r)
+    return r.json()
+
+
+def get_rule(settings: Settings, user: User, rule_id: int) -> dict:
+    rows = [x for x in list_rules(settings, user) if x["id"] == rule_id]
+    if not rows:
+        raise HTTPException(404, "Payout rule not found.")
+    return rows[0]
+
+
+def _clear_default(settings: Settings, user: User) -> None:
+    requests.patch(_table(settings, "payday_rules"), headers=_headers(settings),
+                   params={"owner_user_id": f"eq.{user.id}", "is_default": "eq.true"}, json={"is_default": False}, timeout=20)
+
+
+def save_rule(settings: Settings, user: User, rule: dict, rule_id: int | None = None) -> dict:
+    if rule.get("is_default"):
+        _clear_default(settings, user)
+    if rule_id:
+        r = requests.patch(_table(settings, "payday_rules"), headers=_headers(settings, {"Prefer": "return=representation"}),
+                           params={"id": f"eq.{rule_id}", "owner_user_id": f"eq.{user.id}"}, json=rule, timeout=20)
+    else:
+        r = requests.post(_table(settings, "payday_rules"), headers=_headers(settings, {"Prefer": "return=representation"}),
+                          json=[{**rule, "owner_user_id": user.id}], timeout=20)
+    if _not_set_up(r):
+        raise HTTPException(503, "Payout rules aren't set up on this server yet.")
+    _check(r)
+    rows = r.json()
+    if not rows:
+        raise HTTPException(404, "Payout rule not found.")
+    return rows[0]
+
+
+def delete_rule(settings: Settings, user: User, rule_id: int) -> None:
+    r = requests.delete(_table(settings, "payday_rules"), headers=_headers(settings),
+                        params={"id": f"eq.{rule_id}", "owner_user_id": f"eq.{user.id}"}, timeout=20)
+    _check(r)
+
+
+def list_payouts(settings: Settings, user: User, sale_id: int | None = None) -> list[dict]:
+    params = {"select": PAYOUT_FIELDS, "owner_user_id": f"eq.{user.id}", "order": "expected_on.asc,id.asc", "limit": "20000"}
+    if sale_id:
+        params["sale_id"] = f"eq.{sale_id}"
+    r = requests.get(_table(settings, "payday_payouts"), headers=_headers(settings), params=params, timeout=20)
+    if _not_set_up(r):
+        return []
+    _check(r)
+    return r.json()
+
+
+def add_payouts(settings: Settings, user: User, sale_id: int, planned: list[dict]) -> None:
+    if not planned:
+        return
+    rows = [{"owner_user_id": user.id, "sale_id": sale_id, "label": p["label"], "amount": p["amount"],
+             "expected_on": p["expected_on"], "status": "pending"} for p in planned]
+    r = requests.post(_table(settings, "payday_payouts"), headers=_headers(settings), json=rows, timeout=20)
+    if _not_set_up(r):
+        raise HTTPException(503, "Payout rules aren't set up on this server yet.")
+    _check(r)
+
+
+def delete_payouts(settings: Settings, user: User, sale_id: int, status: str | None = None) -> None:
+    params = {"sale_id": f"eq.{sale_id}", "owner_user_id": f"eq.{user.id}"}
+    if status:
+        params["status"] = f"eq.{status}"
+    r = requests.delete(_table(settings, "payday_payouts"), headers=_headers(settings), params=params, timeout=20)
+    if not _not_set_up(r):
+        _check(r)
+
+
+def set_payouts(settings: Settings, user: User, sale_id: int, fields: dict, payout_id: int | None = None,
+                where_status: str | None = None) -> list[dict]:
+    params = {"sale_id": f"eq.{sale_id}", "owner_user_id": f"eq.{user.id}"}
+    if payout_id:
+        params["id"] = f"eq.{payout_id}"
+    if where_status:
+        params["status"] = f"eq.{where_status}"
+    r = requests.patch(_table(settings, "payday_payouts"), headers=_headers(settings, {"Prefer": "return=representation"}),
+                       params=params, json=fields, timeout=20)
+    if _not_set_up(r):
+        return []
+    _check(r)
+    return r.json()
+
+
+def get_payout(settings: Settings, user: User, payout_id: int) -> dict:
+    r = requests.get(_table(settings, "payday_payouts"), headers=_headers(settings),
+                     params={"select": PAYOUT_FIELDS, "id": f"eq.{payout_id}", "owner_user_id": f"eq.{user.id}"}, timeout=20)
+    _check(r)
+    rows = r.json()
+    if not rows:
+        raise HTTPException(404, "Payment not found.")
+    return rows[0]
 
 
 def delete_sale(settings: Settings, user: User, sale_id: int) -> None:
