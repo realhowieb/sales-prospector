@@ -1,0 +1,183 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import SaleForm, { blankSale } from "@/components/SaleForm";
+import { api, day, FIRSTKNOCK_URL, money, monthLabel, today, type Sale, type SaleInput, type Summary, type WonDeal } from "@/lib/api";
+
+function shiftMonth(ym: string, by: number): string {
+  const [y, m] = ym.split("-").map(Number);
+  const d = new Date(y, m - 1 + by, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+export default function Dashboard() {
+  const thisMonth = today().slice(0, 7);
+  const [month, setMonth] = useState(thisMonth);
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [won, setWon] = useState<WonDeal[]>([]);
+  const [logging, setLogging] = useState<WonDeal | null>(null);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      setError("");
+      const [s, w] = await Promise.all([
+        api<Summary>("/v1/payday/summary", { query: { month } }),
+        api<{ deals: WonDeal[] }>("/v1/payday/won").catch(() => ({ deals: [] })),
+      ]);
+      setSummary(s);
+      setWon(w.deals);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }, [month]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const addSale = async (sale: SaleInput) => {
+    await api<Sale>("/v1/payday/sales", { method: "POST", body: sale });
+    setLogging(null);
+    setNote(`Logged ${money(sale.commission)} for ${sale.customer || "that sale"}.`);
+    await load();
+  };
+
+  const markPaid = async (id: number) => {
+    try {
+      const { sales } = await api<{ sales: Sale[] }>("/v1/payday/sales");
+      const sale = sales.find((s) => s.id === id);
+      if (!sale) return;
+      await api(`/v1/payday/sales/${id}`, { method: "PUT", body: { ...sale, status: "paid", paid_on: today() } });
+      setNote(`Marked ${money(sale.commission)} from ${sale.customer} as paid.`);
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const s = summary;
+  const isNow = month === thisMonth;
+  const maxHist = Math.max(1, ...(s?.history.map((h) => h.earned) ?? [1]));
+
+  return (
+    <div className="page">
+      <div className="head">
+        <div>
+          <h1>Your money</h1>
+          <p className="lede">Every sale, every payout, and how close you are to your goal.</p>
+        </div>
+        <div className="month-pick">
+          <button className="ghost small" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month">←</button>
+          <b>{monthLabel(month)}</b>
+          <button className="ghost small" onClick={() => setMonth(shiftMonth(month, 1))} disabled={isNow} aria-label="Next month">→</button>
+        </div>
+      </div>
+
+      {error && <div className="notice error">{error}</div>}
+      {note && <div className="notice ok">{note}</div>}
+
+      {s && (
+        <>
+          <div className="stats">
+            <div className="stat good"><b>{money(s.earned)}</b><span>Earned{isNow ? " so far" : ""}</span><small>{s.closes} close{s.closes === 1 ? "" : "s"}</small></div>
+            {isNow && <div className="stat"><b>{money(s.forecast)}</b><span>On pace for this month</span><small>at your current rate</small></div>}
+            <div className="stat"><b>{money(s.paid)}</b><span>Paid to you</span>{s.clawed_back > 0 && <small>−{money(s.clawed_back)} clawed back</small>}</div>
+            <div className={`stat${s.overdue_count ? " warn" : ""}`}><b>{money(s.owed)}</b><span>Still owed to you</span>
+              <small>{s.overdue_count ? `${s.overdue_count} payout${s.overdue_count === 1 ? "" : "s"} late` : "nothing late"}</small></div>
+            <div className="stat"><b>{money(s.tax_set_aside)}</b><span>Set aside for taxes</span><small>{s.tax_rate}% of what you were paid</small></div>
+          </div>
+
+          <div className="grid2">
+            <section className="panel">
+              <h2>Monthly goal</h2>
+              {s.goal ? (
+                <>
+                  <div className="goal-bar" role="progressbar" aria-valuenow={s.goal_pct ?? 0} aria-valuemin={0} aria-valuemax={100}>
+                    <span style={{ width: `${s.goal_pct ?? 0}%` }} />
+                  </div>
+                  <p>
+                    <b>{money(s.earned)}</b> of {money(s.goal)}
+                    {s.goal_remaining > 0 ? (
+                      <> · {money(s.goal_remaining)} to go
+                        {s.closes_to_goal != null && <> — about <b>{s.closes_to_goal} more close{s.closes_to_goal === 1 ? "" : "s"}</b> at your {money(s.avg_commission)} average</>}
+                      </>
+                    ) : <> · <b>Goal hit!</b> 🎉</>}
+                  </p>
+                </>
+              ) : (
+                <p className="muted">No goal set. <Link href="/settings/">Set a monthly goal</Link> and Payday counts how many closes you need.</p>
+              )}
+              <div className="history" aria-label="Earned per month">
+                {s.history.map((h) => (
+                  <div key={h.month} className={h.month === month ? "now" : ""}>
+                    <i style={{ height: `${(h.earned / maxHist) * 100}%` }} />
+                    <b>{money(h.earned)}</b>
+                    <span>{monthLabel(h.month).split(" ")[0].slice(0, 3)}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="panel">
+              <h2>Coming payouts</h2>
+              {s.upcoming.length ? (
+                <ul className="list">
+                  {s.upcoming.map((u) => {
+                    const late = u.expected_pay_date < today();
+                    return (
+                      <li key={u.id}>
+                        <span>{u.customer || "Sale"} · <b>{money(u.commission)}</b></span>
+                        <span className="actions">
+                          <span className={`status-tag ${late ? "overdue" : "pending"}`}>{late ? "Late · " : ""}{day(u.expected_pay_date)}</span>
+                          <button className="small ghost" onClick={() => markPaid(u.id)}>Mark paid</button>
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : <p className="muted">Add an expected pay date to a sale and it shows up here.</p>}
+              <p className="muted" style={{ marginBottom: 0 }}>
+                Paid so far in {month.slice(0, 4)}: <b>{money(s.ytd_paid)}</b> · keep about <b>{money(s.ytd_tax_set_aside)}</b> for taxes.
+              </p>
+            </section>
+          </div>
+        </>
+      )}
+
+      {won.length > 0 && (
+        <section className="panel" style={{ marginBottom: 14 }}>
+          <h2>Won in FirstKnock — log the commission</h2>
+          <ul className="list">
+            {won.map((w) => (
+              <li key={w.prospect_id}>
+                <span><b>{w.name || "Lead"}</b> <span className="muted">{w.category}</span></span>
+                <button className="small" onClick={() => setLogging(w)}>Log commission</button>
+              </li>
+            ))}
+          </ul>
+          {logging && (
+            <div style={{ marginTop: 12 }}>
+              <h3>Log {logging.name}</h3>
+              <SaleForm
+                key={logging.prospect_id}
+                initial={{ ...blankSale(), customer: logging.name, note: logging.outcome ?? "", prospect_id: logging.prospect_id }}
+                submitLabel="Log commission"
+                onSave={addSale}
+                onCancel={() => setLogging(null)}
+              />
+            </div>
+          )}
+        </section>
+      )}
+
+      <section className="panel">
+        <h2>Log a sale</h2>
+        <SaleForm onSave={addSale} />
+        <p className="muted" style={{ marginBottom: 0 }}>
+          Mark a lead <b>Won</b> in <a href={`${FIRSTKNOCK_URL}/pipeline/`}>your FirstKnock pipeline</a> and it shows up here to log.
+        </p>
+      </section>
+    </div>
+  );
+}

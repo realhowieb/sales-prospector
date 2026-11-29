@@ -7,7 +7,7 @@ import { go, loginUrl, nextFromLocation } from "@/lib/next";
 import { useSession } from "@/lib/useSession";
 
 type App = {
-  key: "scanner" | "firstknock" | "tollguard";
+  key: "scanner" | "firstknock" | "payday" | "tollguard";
   name: string;
   /** The OAuth client's name in Supabase, for apps that connect through the OAuth server. */
   client?: string;
@@ -21,6 +21,8 @@ const APPS: App[] = [
     href: "https://app.hsfinest.com/today", action: "Open Stock Scanner" },
   { key: "firstknock", name: "FirstKnock", pitch: "Find new business customers and keep them in your pipeline.",
     href: "https://firstknock.hsfinest.com", action: "Open FirstKnock" },
+  { key: "payday", name: "Payday", pitch: "Track every commission from close to check, your goal and your tax money.",
+    href: "https://payday.hsfinest.com", action: "Open Payday" },
   { key: "tollguard", name: "TollGuard", client: "TollGuard", pitch: "Keep tolls, tickets and rental charges from turning into penalties.",
     href: "/tollguard/", action: "Connect TollGuard" },
 ];
@@ -29,6 +31,7 @@ function AppIcon({ app }: { app: App["key"] }) {
   const path = {
     scanner: <><path d="M3 17l6-6 4 4 8-8" /><path d="M15 7h6v6" /></>,
     firstknock: <><path d="M3 21h18" /><path d="M6 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17" /><path d="M14 12h.01" /></>,
+    payday: <><rect x="2" y="6" width="20" height="12" rx="2" /><circle cx="12" cy="12" r="2.5" /><path d="M6 12h.01M18 12h.01" /></>,
     tollguard: <><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z" /><path d="M9 12l2 2 4-4" /></>,
   }[app];
   return (
@@ -116,7 +119,7 @@ export default function Home() {
         <ul className="app-grid">
           {APPS.map((app) => {
             const grant = grantFor(app);
-            const status = app.key === "firstknock"
+            const status = app.key === "firstknock" || app.key === "payday"
               ? { on: true, text: "Uses this sign-in" }
               : grant ? { on: true, text: `Connected ${day(grant.granted_at)}` }
               : grants === null ? { on: false, text: "Checking…" }

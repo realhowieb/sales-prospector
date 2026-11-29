@@ -12,6 +12,10 @@ GET  /v1/leads/permits                commercial build-out / move-in permits (Pa
 GET  /v1/discover                     businesses in an area by category, scored
 GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}
 GET/PUT /v1/digest · POST /v1/digest/test   lead email settings (daily or weekly) / send a test now
+Payday (payday.hsfinest.com, commission tracking):
+GET/POST /v1/payday/sales · PUT/DELETE /v1/payday/sales/{id}
+GET /v1/payday/summary?month=YYYY-MM · GET/PUT /v1/payday/settings
+GET /v1/payday/won                    FirstKnock leads marked Won that aren't logged yet
 POST /internal/digest/run            daily scheduler (X-Digest-Secret header)
 OpenAPI docs at /docs.
 """
@@ -35,6 +39,7 @@ import permits
 import trades
 import trigger_leads
 from api import billing, digest
+from api import payday
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
 from api.cache import cached
@@ -462,6 +467,76 @@ def digest_run(x_digest_secret: str = Header(default=""), dry_run: bool = False,
     if not settings.digest_secret or not hmac.compare_digest(x_digest_secret, settings.digest_secret):
         raise HTTPException(403, "Forbidden.")
     return digest.run_all(settings, DIGEST_LOADERS, _cities, dry_run=dry_run)
+
+
+# --------------------------------------------------------------------------- #
+# Payday: commission tracking
+# --------------------------------------------------------------------------- #
+class PaydaySale(BaseModel):
+    sold_on: date | None = None
+    customer: str = Field("", max_length=200)
+    product: str = Field("", max_length=200)
+    sale_amount: float = Field(0, ge=0, le=10_000_000)
+    commission: float = Field(0, ge=0, le=10_000_000)
+    status: str = "pending"
+    expected_pay_date: date | None = None
+    paid_on: date | None = None
+    note: str = Field("", max_length=4000)
+    prospect_id: str | None = Field(None, max_length=200)  # only used when creating, from a FirstKnock lead
+
+
+class PaydaySettings(BaseModel):
+    monthly_goal: float = Field(0, ge=0, le=10_000_000)
+    tax_rate: float = Field(25, ge=0, le=100)
+
+
+@app.get("/v1/payday/sales")
+def payday_sales(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    rows = payday.list_sales(settings, user)
+    return {"count": len(rows), "sales": rows, "statuses": payday.STATUSES}
+
+
+@app.post("/v1/payday/sales")
+def payday_create(body: PaydaySale, user: User = Depends(current_user),
+                  settings: Settings = Depends(get_settings)) -> dict:
+    return payday.create_sale(settings, user, payday.clean_sale(body.model_dump()), body.prospect_id)
+
+
+@app.put("/v1/payday/sales/{sale_id}")
+def payday_update(sale_id: int, body: PaydaySale, user: User = Depends(current_user),
+                  settings: Settings = Depends(get_settings)) -> dict:
+    return payday.update_sale(settings, user, sale_id, payday.clean_sale(body.model_dump()))
+
+
+@app.delete("/v1/payday/sales/{sale_id}")
+def payday_delete(sale_id: int, user: User = Depends(current_user),
+                  settings: Settings = Depends(get_settings)) -> dict:
+    payday.delete_sale(settings, user, sale_id)
+    return {"deleted": sale_id}
+
+
+@app.get("/v1/payday/summary")
+def payday_summary(month: str = "", user: User = Depends(current_user),
+                   settings: Settings = Depends(get_settings)) -> dict:
+    return payday.summarize(payday.list_sales(settings, user), payday.get_settings_row(settings, user),
+                            date.today(), month or None)
+
+
+@app.get("/v1/payday/settings")
+def payday_settings_get(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return payday.get_settings_row(settings, user)
+
+
+@app.put("/v1/payday/settings")
+def payday_settings_put(body: PaydaySettings, user: User = Depends(current_user),
+                        settings: Settings = Depends(get_settings)) -> dict:
+    return payday.save_settings_row(settings, user, body.monthly_goal, body.tax_rate)
+
+
+@app.get("/v1/payday/won")
+def payday_won(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    rows = payday.won_not_logged(pipe.list_entries(settings, user), payday.list_sales(settings, user))
+    return {"count": len(rows), "deals": rows}
 
 
 class CheckoutBody(BaseModel):

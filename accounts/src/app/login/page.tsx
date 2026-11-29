@@ -8,7 +8,7 @@ import { useSession } from "@/lib/useSession";
 type Mode = "signin" | "signup" | "reset";
 
 // Which app sent the person here, for the heading only (?app=firstknock).
-const APP_NAMES: Record<string, string> = { firstknock: "FirstKnock", tollguard: "TollGuard", scanner: "Stock Scanner" };
+const APP_NAMES: Record<string, string> = { firstknock: "FirstKnock", payday: "Payday", tollguard: "TollGuard", scanner: "Stock Scanner" };
 
 export default function Login() {
   const session = useSession();

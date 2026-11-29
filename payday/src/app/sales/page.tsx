@@ -1,0 +1,137 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import SaleForm from "@/components/SaleForm";
+import { api, day, moneyExact, STATUS_LABEL, today, type Sale, type SaleInput, type Status } from "@/lib/api";
+
+type Filter = "all" | Status;
+
+function csv(rows: Sale[]): string {
+  const cols: (keyof Sale)[] = ["sold_on", "customer", "product", "sale_amount", "commission", "status", "expected_pay_date", "paid_on", "note"];
+  const esc = (v: unknown) => {
+    const s = v == null ? "" : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  return [cols.join(","), ...rows.map((r) => cols.map((c) => esc(r[c])).join(","))].join("\n");
+}
+
+export default function Sales() {
+  const [sales, setSales] = useState<Sale[] | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [search, setSearch] = useState("");
+  const [editing, setEditing] = useState<number | null>(null);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      setSales((await api<{ sales: Sale[] }>("/v1/payday/sales")).sales);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const shown = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (sales ?? []).filter((s) => (filter === "all" || s.status === filter)
+      && (!q || `${s.customer} ${s.product} ${s.note}`.toLowerCase().includes(q)));
+  }, [sales, filter, search]);
+
+  const save = async (id: number, body: SaleInput) => {
+    await api(`/v1/payday/sales/${id}`, { method: "PUT", body });
+    setEditing(null);
+    await load();
+  };
+
+  const setStatus = async (sale: Sale, status: Status) => {
+    try {
+      await save(sale.id, { ...sale, status, paid_on: status === "paid" ? today() : sale.paid_on });
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const remove = async (sale: Sale) => {
+    if (!confirm(`Delete the sale to ${sale.customer || "this customer"}? This can't be undone.`)) return;
+    try {
+      await api(`/v1/payday/sales/${sale.id}`, { method: "DELETE" });
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const total = shown.reduce((n, s) => n + (s.status === "pending" || s.status === "paid" ? Number(s.commission) : 0), 0);
+
+  return (
+    <div className="page">
+      <h1>Sales</h1>
+      <p className="lede">Everything you&apos;ve logged. Mark payouts as they land, and flag clawbacks and cancellations so your numbers stay honest.</p>
+      {error && <div className="notice error">{error}</div>}
+
+      <div className="table-wrap">
+        <div className="table-tools">
+          <input className="search" placeholder="Search customer, product, note" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <select value={filter} onChange={(e) => setFilter(e.target.value as Filter)} aria-label="Status">
+            <option value="all">All statuses</option>
+            {(Object.keys(STATUS_LABEL) as Status[]).map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+          </select>
+          <span className="spacer" />
+          <span className="muted">{shown.length} sale{shown.length === 1 ? "" : "s"} · {moneyExact(total)} earned</span>
+          <button className="ghost small" disabled={!shown.length} onClick={() => {
+            const url = URL.createObjectURL(new Blob([csv(shown)], { type: "text/csv" }));
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `payday-sales-${today()}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+          }}>Download CSV</button>
+        </div>
+        {sales === null ? <p className="muted empty">Loading…</p> : !shown.length ? (
+          <p className="muted empty">{sales.length ? "No sales match." : "No sales yet. Log your first one on the dashboard."}</p>
+        ) : (
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr><th>Sold</th><th>Customer</th><th className="hide-sm">Product</th><th className="num hide-sm">Sale</th><th className="num">Commission</th><th>Status</th><th /></tr>
+              </thead>
+              <tbody>
+                {shown.map((s) => editing === s.id ? (
+                  <tr key={s.id}><td colSpan={7}>
+                    <SaleForm initial={s} submitLabel="Save changes" onSave={(b) => save(s.id, b)} onCancel={() => setEditing(null)} />
+                  </td></tr>
+                ) : (
+                  <tr key={s.id} className={s.status === "cancelled" || s.status === "clawed_back" ? "struck" : ""}>
+                    <td className="nowrap">{day(s.sold_on)}</td>
+                    <td className="name">{s.customer}{s.prospect_id && <span className="muted" title="From FirstKnock"> 🚪</span>}
+                      {s.product && <div className="muted show-sm" style={{ fontWeight: 400 }}>{s.product}</div>}</td>
+                    <td className="hide-sm">{s.product}</td>
+                    <td className="num hide-sm">{s.sale_amount ? moneyExact(s.sale_amount) : ""}</td>
+                    <td className="num"><b>{moneyExact(s.commission)}</b></td>
+                    <td className="nowrap">
+                      <span className={`status-tag ${s.status === "pending" && s.expected_pay_date && s.expected_pay_date < today() ? "overdue" : s.status}`}>
+                        {STATUS_LABEL[s.status]}
+                      </span>
+                      <div className="muted" style={{ fontSize: "0.78rem" }}>
+                        {s.status === "paid" && s.paid_on && `on ${day(s.paid_on)}`}
+                        {s.status === "pending" && s.expected_pay_date && `due ${day(s.expected_pay_date)}`}
+                      </div>
+                    </td>
+                    <td className="actions-cell">
+                      <div className="actions">
+                        {s.status === "pending" && <button className="small" onClick={() => setStatus(s, "paid")}>Paid</button>}
+                        {s.status === "paid" && <button className="small ghost" onClick={() => setStatus(s, "clawed_back")}>Clawback</button>}
+                        <button className="small ghost" onClick={() => setEditing(s.id)}>Edit</button>
+                        <button className="small ghost" onClick={() => remove(s)} aria-label="Delete">✕</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

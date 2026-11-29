@@ -55,3 +55,19 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm run build
+
+  payday:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: payday
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: payday/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
