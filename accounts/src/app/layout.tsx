@@ -20,7 +20,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </header>
         <main>{children}</main>
         <footer className="foot">
-          <a href="https://hsfinest.com">hsfinest.com</a> · Stock Scanner · FirstKnock · TollGuard
+          <a href="https://hsfinest.com">hsfinest.com</a> · Stock Scanner · FirstKnock · Payday · Crew · TollGuard
         </footer>
       </body>
     </html>

@@ -124,3 +124,7 @@ button.small { min-height: 36px; padding: 0 12px; font-size: 0.88rem; }
 @media (max-width: 560px) {
   .sec-row .button { width: 100%; }
 }
+
+.delete-confirm { display: grid; gap: 10px; margin-top: 12px; max-width: 360px; }
+.delete-confirm label { display: grid; gap: 4px; font-size: 0.9rem; }
+.delete-confirm .row { display: flex; gap: 8px; flex-wrap: wrap; }
