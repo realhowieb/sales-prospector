@@ -49,6 +49,32 @@ class VisitStatsTests(unittest.TestCase):
         self.assertEqual(s["a"]["doors"], 3)
         self.assertEqual(s["b"]["doors"], 1)
 
+    def test_log_visit_works_without_a_usable_duplicate_rule(self):
+        """Before migration 028 the database rejects ON CONFLICT (42P10): fall back to check-then-insert."""
+        user = User("a", "a@x.com")
+        rejected = mock.Mock(status_code=400, text='{"code":"42P10","message":"there is no unique or exclusion constraint matching the ON CONFLICT specification"}')
+        ok = mock.Mock(status_code=201, text="")
+        none_yet = mock.Mock(status_code=200)
+        none_yet.json.return_value = []
+        with mock.patch.object(visits.requests, "post", side_effect=[rejected, ok]) as post, \
+                mock.patch.object(visits.requests, "get", return_value=none_yet):
+            self.assertTrue(visits.log_visit(SETTINGS, user, "node/1", "Not home", TODAY, "pipeline", "v-1"))
+        self.assertEqual(post.call_count, 2)
+        self.assertNotIn("params", {k: v for k, v in post.call_args.kwargs.items() if v})  # plain insert
+        already = mock.Mock(status_code=200)
+        already.json.return_value = [{"id": 5}]
+        with mock.patch.object(visits.requests, "post", return_value=rejected) as post, \
+                mock.patch.object(visits.requests, "get", return_value=already):
+            self.assertTrue(visits.log_visit(SETTINGS, user, "node/1", "Not home", TODAY, "pipeline", "v-1"))
+        self.assertEqual(post.call_count, 1)  # same knock id already saved: not inserted twice
+
+    def test_failed_knock_is_reported(self):
+        user = User("a", "a@x.com")
+        with mock.patch.object(visits.requests, "post", return_value=mock.Mock(status_code=500, text="boom")), \
+                mock.patch.object(visits, "_report") as rep:
+            self.assertFalse(visits.log_visit(SETTINGS, user, "node/1", "Not home", TODAY, "pipeline", None))
+        rep.assert_called_once()
+
     def test_log_visit_dedupes_on_client_id(self):
         user = User("a", "a@x.com")
         with mock.patch.object(visits.requests, "post", return_value=mock.Mock(status_code=201)) as post:
