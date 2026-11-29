@@ -11,7 +11,7 @@ const PRO = [
 ];
 
 export default function Plan() {
-  const { pro, team, loaded } = usePlan();
+  const { pro, team, trialDays, loaded } = usePlan();
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
 
@@ -59,9 +59,14 @@ export default function Plan() {
               ) : (
                 <div className="row">
                   <button disabled={!!busy} onClick={() => go("/v1/billing/checkout", { interval: "month", return_to: back })}>
-                    {busy ? "Opening checkout…" : `Upgrade — $${PRICES.month}/mo`}
+                    {busy ? "Opening checkout…" : trialDays ? `Start ${trialDays}-day free trial` : `Upgrade — $${PRICES.month}/mo`}
                   </button>
                   <button className="ghost" disabled={!!busy} onClick={() => go("/v1/billing/checkout", { interval: "year", return_to: back })}>${PRICES.year}/year</button>
+                  {trialDays > 0 && (
+                    <p className="muted" style={{ flexBasis: "100%", margin: "4px 0 0", fontSize: "0.85rem" }}>
+                      Free for {trialDays} days, then ${PRICES.month}/month. Cancel before the trial ends and you won&apos;t be charged.
+                    </p>
+                  )}
                 </div>
               )}
           </section>

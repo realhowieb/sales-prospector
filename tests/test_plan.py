@@ -38,6 +38,14 @@ class BillingUnitTests(unittest.TestCase):
         self.assertEqual(data["line_items[0][price]"], "price_y")
         self.assertEqual(data["success_url"], "https://payday.hsfinest.com/plan/?upgraded=1")
 
+    def test_trial_only_for_first_subscription(self):
+        with mock.patch.object(billing, "_stripe", return_value={"url": "https://checkout"}) as st:
+            billing.checkout_url(SETTINGS, "u1", "a@x.com", "month")
+        self.assertEqual(st.call_args.args[2]["subscription_data[trial_period_days]"], "7")
+        with mock.patch.object(billing, "_stripe", return_value={"url": "https://checkout"}) as st:
+            billing.checkout_url(SETTINGS, "u1", "a@x.com", "month", customer_id="cus_old")
+        self.assertNotIn("subscription_data[trial_period_days]", st.call_args.args[2])  # paid before: no second trial
+
     def test_team_checkout(self):
         with mock.patch.object(billing, "_stripe", return_value={"url": "https://checkout"}) as st:
             billing.team_checkout_url(SETTINGS, "t1", "m", "m@x.com", "month", 0)
@@ -104,6 +112,9 @@ class PlanRouteTests(unittest.TestCase):
         me = self.client.get("/v1/me").json()
         self.assertEqual(me["plan_name"], "HS Finest Sales Pro")
         self.assertEqual(me["plan_source"], "team")
+        self.assertEqual(me["trial_days"], 0)
+        self.as_user()
+        self.assertEqual(self.client.get("/v1/me").json()["trial_days"], 7)
 
     def test_payday_free_limit(self):
         self.as_user()

@@ -280,6 +280,7 @@ def healthz() -> dict:
 def me(user: User = Depends(current_user)) -> dict:
     return {"id": user.id, "email": user.email, "plan": "pro" if user.pro else "free",
             "plan_name": billing.PLAN_NAME if user.pro else "Free", "plan_source": user.plan_source or None,
+            "trial_days": billing.TRIAL_DAYS if not user.pro and billing.trial_eligible(user.customer_id) else 0,
             "limits": None if user.pro else {"leads": billing.FREE_LEADS, "pipeline": billing.FREE_PIPELINE,
                                              "payday_sales_per_month": billing.PAYDAY_FREE_SALES}}
 

@@ -283,6 +283,11 @@ table.mini th, table.mini td { padding: 4px 12px 4px 0; text-align: left; }
   .lead-table tr.details-row td:first-child { display: none; }
 }
 
+/* First-run setup */
+.first-run { margin-bottom: 14px; border-color: var(--accent); }
+.first-run h2 { font-size: 1.2rem; }
+.first-run .step { margin: 14px 0 6px; font-weight: 600; }
+.first-run select { min-width: 260px; }
 /* My stats */
 .knock-chart { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; align-items: end; height: 160px; }
 .knock-chart > div { display: grid; grid-template-rows: 1fr auto; height: 100%; gap: 4px; text-align: center; }
