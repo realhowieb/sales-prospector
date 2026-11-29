@@ -19,7 +19,7 @@ from fastapi import HTTPException
 
 log = logging.getLogger("payday.rules")
 
-KINDS = ("percent", "flat")
+KINDS = ("percent", "flat", "share")  # share: a percent of the rep's commission (splits that add up to 100%)
 WHENS = ("signing", "days_after", "next_payday")
 EVERY = ("weekly", "biweekly", "semimonthly", "monthly")
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
@@ -53,7 +53,7 @@ def clean_rule(body: dict) -> dict:
     for p in (body.get("parts") or [])[:MAX_PARTS]:
         kind = p.get("kind") if p.get("kind") in KINDS else "percent"
         amount = _money(p.get("amount"))
-        if amount <= 0 or (kind == "percent" and amount > 100) or amount > 1_000_000:
+        if amount <= 0 or (kind in ("percent", "share") and amount > 100) or amount > 1_000_000:
             raise HTTPException(422, "Each payment needs an amount: a percent from 0 to 100, or a dollar amount.")
         when = p.get("when") if p.get("when") in WHENS else "signing"
         days = max(0, min(int(p.get("days") or 0), 365)) if when == "days_after" else 0
@@ -61,6 +61,13 @@ def clean_rule(body: dict) -> dict:
                       "amount": amount, "when": when, "days": days})
     if not parts:
         raise HTTPException(422, "A rule needs at least one payment.")
+    shares = [p for p in parts if p["kind"] == "share"]
+    if shares:
+        if len(shares) != len(parts):
+            raise HTTPException(422, "A rule that splits your commission can only have \"% of commission\" payments.")
+        total = round(sum(p["amount"] for p in shares), 2)
+        if abs(total - 100) > 0.01:
+            raise HTTPException(422, f"Your commission splits add up to {total:g}%. They should add up to 100%.")
     sched = body.get("schedule") or None
     if sched:
         every = sched.get("every")
@@ -79,9 +86,9 @@ def describe(rule: dict) -> str:
     """The rule back in plain English, so the rep can check it."""
     bits = []
     for p in rule.get("parts") or []:
-        amt = f"{p['amount']:g}%" if p["kind"] == "percent" else f"${p['amount']:,.2f}".replace(".00", "")
+        amt = f"{p['amount']:g}%" if p["kind"] != "flat" else f"${p['amount']:,.2f}".replace(".00", "")
         when = {"signing": "at signing", "next_payday": "on the next payday"}.get(p["when"], f"{p['days']} days after the sale")
-        bits.append(f"{amt} {when}" if p["kind"] == "percent" else f"{amt} flat {when}")
+        bits.append({"percent": f"{amt} {when}", "share": f"{amt} of your commission {when}"}.get(p["kind"], f"{amt} flat {when}"))
     text = ", then ".join(bits) if bits else "No payments"
     s = rule.get("schedule")
     if s:
@@ -127,11 +134,24 @@ def next_payday(due: date, schedule: dict | None) -> date:
     return on(y, m)
 
 
-def plan(sale_amount: float, sold_on: date, rule: dict) -> list[dict]:
+def splits_commission(rule: dict) -> bool:
+    """True when the rule splits a commission the rep enters (rather than working the commission out)."""
+    return any(p["kind"] == "share" for p in rule.get("parts") or [])
+
+
+def plan(sale_amount: float, sold_on: date, rule: dict, commission: float = 0) -> list[dict]:
     """A sale under a rule → its payments: [{label, amount, expected_on}]."""
     out = []
-    for p in rule.get("parts") or []:
-        amount = round(sale_amount * p["amount"] / 100, 2) if p["kind"] == "percent" else round(p["amount"], 2)
+    parts = rule.get("parts") or []
+    shared = 0.0
+    for i, p in enumerate(parts):
+        if p["kind"] == "share":
+            # The last split gets what's left, so the payments add up to the commission to the cent.
+            last = all(q["kind"] != "share" for q in parts[i + 1:])
+            amount = round(commission - shared, 2) if last else round(commission * p["amount"] / 100, 2)
+            shared += amount
+        else:
+            amount = round(sale_amount * p["amount"] / 100, 2) if p["kind"] == "percent" else round(p["amount"], 2)
         due = sold_on + timedelta(days=p["days"]) if p["when"] == "days_after" else sold_on
         if p["when"] == "next_payday" and not rule.get("schedule"):
             due = sold_on
@@ -180,6 +200,12 @@ def parse_text(text: str, today: date) -> dict | None:
             parts.append({"kind": kind, "amount": amount, "when": "signing", "days": 0})
     if not parts:
         return None
+    # "of my commission", or percents that add up to exactly 100%: splits of the commission, not of the sale.
+    pcts = [p for p in parts if p["kind"] == "percent"]
+    if pcts and len(pcts) == len(parts) and not re.search(r"of (?:the )?(?:sale|contract|deal|job)", t) and (
+            re.search(r"of (?:my |the |your )?commission", t) or (len(pcts) > 1 and abs(sum(p["amount"] for p in pcts) - 100) < 0.01)):
+        for p in parts:
+            p["kind"] = "share"
     schedule = None
     day = next((i for i, w in enumerate(WEEKDAYS) if re.search(rf"\b{w}s?\b", t)), None)
     if re.search(r"every other|bi-?weekly|every two weeks|every 2 weeks", t):
@@ -230,7 +256,9 @@ RULE_SCHEMA = {
 }
 
 AI_SYSTEM = ("You turn a door-to-door sales rep's description of how their commission is paid into a payout rule. "
-             "Percent amounts are a percent of the sale amount. 'Upfront', 'at signing' and 'on close' mean when='signing'. "
+             "Percent amounts are a percent of the sale amount (kind='percent'), except when they split the rep's commission: "
+             "'of my commission', or percents for the payments that add up to 100% (e.g. 10% / 40% / 50%), are kind='share' "
+             "and must all be share and total 100. 'Upfront', 'at signing' and 'on close' mean when='signing'. "
              "A payment tied to a later event (install, inspection, first month) with a stated delay is when='days_after'; "
              "with no stated delay, use 30 days and say so in its label. If the text isn't about commission pay, set understood=false "
              "and return no parts. Never invent amounts that aren't in the text.")
@@ -299,9 +327,17 @@ def payments(sales: list[dict], payouts: list[dict]) -> list[dict]:
                 "sold_on": s.get("sold_on")}
         rows = by_sale.get(s["id"])
         if rows:
-            out += [{**base, "payout_id": p["id"], "label": p.get("label") or "", "amount": _money(p.get("amount")),
-                     "expected_on": p.get("expected_on"), "status": p.get("status") or "pending", "paid_on": p.get("paid_on")}
-                    for p in rows]
+            # A payment still pending on a sale marked paid (or cancelled) as a whole follows the sale.
+            sale_status = s.get("status") or "pending"
+            def follow(p):
+                st = p.get("status") or "pending"
+                if st != "pending" or sale_status == "pending":
+                    return st, p.get("paid_on")
+                return ("paid", s.get("paid_on") or p.get("expected_on")) if sale_status == "paid" else ("cancelled", None)
+            for p in rows:
+                st, paid_on = follow(p)
+                out.append({**base, "payout_id": p["id"], "label": p.get("label") or "", "amount": _money(p.get("amount")),
+                            "expected_on": p.get("expected_on"), "status": st, "paid_on": paid_on})
         else:
             out.append({**base, "payout_id": None, "label": "Commission", "amount": _money(s.get("commission")),
                         "expected_on": s.get("expected_pay_date") or (s.get("paid_on") if s.get("status") == "paid" else None),

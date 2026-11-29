@@ -54,9 +54,10 @@ export default function Dashboard() {
   useEffect(() => { load(); }, [load]);
 
   const addSale = async (sale: SaleInput) => {
-    await api<Sale>("/v1/payday/sales", { method: "POST", body: sale });
+    const saved = await api<Sale>("/v1/payday/sales", { method: "POST", body: sale });
     setLogging(null);
-    setNote(`Logged ${money(sale.commission)} for ${sale.customer || "that sale"}.`);
+    // With a payout rule the server works out the commission, so show what it saved.
+    setNote(`Logged ${money(saved?.commission ?? sale.commission)} for ${sale.customer || "that sale"}.`);
     await load();
   };
 

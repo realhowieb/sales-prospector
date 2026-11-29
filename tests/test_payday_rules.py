@@ -45,6 +45,29 @@ class RuleTests(unittest.TestCase):
         self.assertIsNone(r.parse_text("whenever my manager feels like it", TODAY))
         self.assertIsNone(r.parse_text("150% of the sale", TODAY))  # not a valid percent: don't guess
 
+    def test_commission_splits(self):
+        # The user's own wording: percents that add up to 100% split the commission.
+        d = r.parse_text("10% at signing and 40% at install 50% 30 days later", TODAY)
+        self.assertEqual([p["kind"] for p in d["parts"]], ["share"] * 3)
+        self.assertIn("10% of your commission at signing", r.describe(d))
+        self.assertEqual([p["kind"] for p in r.parse_text("50% of my commission upfront, 50% after 60 days", TODAY)["parts"]], ["share", "share"])
+        self.assertEqual([p["kind"] for p in r.parse_text("50% of the sale at signing, 50% 30 days later", TODAY)["parts"]], ["percent"] * 2)
+        # Payments add up to the commission to the cent.
+        out = r.plan(20000, date(2026, 11, 24), d, commission=1000.01)
+        self.assertEqual([x["amount"] for x in out], [100.0, 400.0, 500.01])
+        with self.assertRaises(HTTPException):  # splits must add up to 100%
+            r.clean_rule({"parts": [{"kind": "share", "amount": 10}, {"kind": "share", "amount": 40}]})
+        with self.assertRaises(HTTPException):  # no mixing splits with % of the sale
+            r.clean_rule({"parts": [{"kind": "share", "amount": 100}, {"kind": "percent", "amount": 5}]})
+
+    def test_payments_follow_a_sale_marked_paid_as_a_whole(self):
+        sales = [{"id": 1, "customer": "Mo's Deli", "status": "paid", "paid_on": "2026-11-29", "commission": 1300}]
+        payouts = [{"id": 10, "sale_id": 1, "label": "At signing", "amount": 520, "expected_on": "2026-11-29", "status": "pending"},
+                   {"id": 11, "sale_id": 1, "label": "At install", "amount": 780, "expected_on": "2026-12-29", "status": "pending"}]
+        t = r.timeline(sales, payouts, TODAY)
+        self.assertEqual(t["landing"]["total"], 0)
+        self.assertEqual(t["cleared"]["total"], 1300)
+
     def test_next_payday(self):
         biweekly = {"every": "biweekly", "anchor": "2026-12-04"}
         self.assertEqual(r.next_payday(date(2026, 11, 24), biweekly), date(2026, 12, 4))
@@ -121,6 +144,23 @@ class RuleRouteTests(unittest.TestCase):
         self.assertEqual(sale["clawback_days"], 90)
         self.assertEqual(sale["deal_ref"], "SO-1182")
         self.assertEqual([p["amount"] for p in add.call_args.args[3]], [2000.0, 2000.0])
+
+    def test_sale_with_a_split_rule_splits_the_commission_entered(self):
+        rule = {**r.clean_rule({"name": "Solar", "parts": [{"kind": "share", "amount": 10, "when": "signing"},
+                                                            {"kind": "share", "amount": 40, "when": "days_after", "days": 30},
+                                                            {"kind": "share", "amount": 50, "when": "days_after", "days": 60}]}), "id": 6}
+        with mock.patch.object(payday, "get_rule", return_value=rule), \
+                mock.patch.object(payday, "create_sale", side_effect=lambda s, u, sale, pid: {**sale, "id": 78}) as cs, \
+                mock.patch.object(payday, "add_payouts") as add:
+            res = self.client.post("/v1/payday/sales", json={"customer": "Lopez", "sale_amount": 20000, "commission": 2000,
+                                                              "sold_on": "2026-11-24", "rule_id": 6})
+            missing = self.client.post("/v1/payday/sales", json={"customer": "Lopez", "sale_amount": 20000, "sold_on": "2026-11-24", "rule_id": 6})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(cs.call_args_list[0].args[2]["commission"], 2000.0)
+        self.assertEqual([(p["amount"], p["expected_on"]) for p in add.call_args.args[3]],
+                         [(200.0, "2026-11-24"), (800.0, "2026-12-24"), (1000.0, "2027-01-23")])
+        self.assertEqual(missing.status_code, 422)
+        self.assertIn("Enter your commission", missing.json()["detail"])
 
     def test_parse_route_uses_reader_first(self):
         with mock.patch.object(r, "ai_parse") as ai:

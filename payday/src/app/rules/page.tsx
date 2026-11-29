@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { api, today, type PayoutPart, type PayoutRule, type PaySchedule } from "@/lib/api";
 
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const blankPart = (): PayoutPart => ({ label: "At signing", kind: "percent", amount: 10, when: "signing", days: 0 });
+const blankPart = (): PayoutPart => ({ label: "At signing", kind: "share", amount: 50, when: "signing", days: 0 });
 const blankRule = (): PayoutRule => ({ name: "", parts: [blankPart()], schedule: null, clawback_days: 0 });
 
 /** The next date (from today) that falls on `weekday` (0 = Monday). */
@@ -18,7 +18,7 @@ const weekdayOf = (iso: string) => { const [y, m, d] = iso.split("-").map(Number
 
 function describe(rule: PayoutRule): string {
   const bits = rule.parts.map((p) => {
-    const amt = p.kind === "percent" ? `${p.amount}%` : `$${p.amount.toLocaleString()} flat`;
+    const amt = p.kind === "percent" ? `${p.amount}%` : p.kind === "share" ? `${p.amount}% of your commission` : `$${p.amount.toLocaleString()} flat`;
     const when = p.when === "signing" ? "at signing" : p.when === "next_payday" ? "on the next payday" : `${p.days} days after the sale`;
     return `${amt} ${when}`;
   });
@@ -71,6 +71,7 @@ function Builder({ initial, onSaved, onCancel }: { initial: PayoutRule; onSaved:
   };
 
   const s = rule.schedule;
+  const splitTotal = rule.parts.some((p) => p.kind === "share") ? Math.round(rule.parts.reduce((t, p) => t + p.amount, 0) * 100) / 100 : null;
   return (
     <div className="panel rule-builder">
       <label className="wide">Describe it in your own words (optional)
@@ -89,7 +90,14 @@ function Builder({ initial, onSaved, onCancel }: { initial: PayoutRule; onSaved:
       <h3>Payments</h3>
       {rule.parts.map((p, i) => (
         <div key={i} className="part-row">
-          <select value={p.kind} onChange={(e) => setPart(i, { kind: e.target.value as PayoutPart["kind"] })} aria-label="Percent or flat">
+          <select value={p.kind} aria-label="Percent or flat"
+            onChange={(e) => {
+              const kind = e.target.value as PayoutPart["kind"];
+              // Commission splits can't be mixed with % of sale or flat amounts: switch every payment together.
+              if (kind === "share" || p.kind === "share") setRule((r) => ({ ...r, parts: r.parts.map((x) => ({ ...x, kind })) }));
+              else setPart(i, { kind });
+            }}>
+            <option value="share">% of commission</option>
             <option value="percent">% of sale</option>
             <option value="flat">$ flat</option>
           </select>
@@ -110,7 +118,8 @@ function Builder({ initial, onSaved, onCancel }: { initial: PayoutRule; onSaved:
         </div>
       ))}
       {rule.parts.length < 6 && (
-        <button type="button" className="small ghost" onClick={() => setRule({ ...rule, parts: [...rule.parts, { ...blankPart(), label: "At install", when: "days_after", days: 30 }] })}>
+        <button type="button" className="small ghost" onClick={() => setRule({ ...rule, parts: [...rule.parts, { ...blankPart(), kind: rule.parts[0]?.kind ?? "share", label: "At install", when: "days_after", days: 30,
+                amount: rule.parts[0]?.kind === "share" ? Math.max(0, 100 - rule.parts.reduce((t, p) => t + p.amount, 0)) || 10 : 10 }] })}>
           + Add a payment
         </button>
       )}
@@ -148,6 +157,9 @@ function Builder({ initial, onSaved, onCancel }: { initial: PayoutRule; onSaved:
           onChange={(e) => setRule({ ...rule, clawback_days: Math.max(0, Math.min(365, Number(e.target.value || 0))) })} />
       </label>
 
+      {splitTotal !== null && Math.abs(splitTotal - 100) > 0.01 && (
+        <div className="notice error">Your commission splits add up to {splitTotal}%. They should add up to 100%.</div>
+      )}
       <p className="rule-preview"><b>In plain English:</b> {describe(rule)}</p>
       <div className="row">
         <button type="button" onClick={save} disabled={busy}>{busy ? "Saving…" : rule.id ? "Save changes" : "Save rule"}</button>

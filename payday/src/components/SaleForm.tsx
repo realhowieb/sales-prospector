@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, money, ruleTotal, STATUS_LABEL, today, type PayoutRule, type SaleInput, type Status } from "@/lib/api";
+import { api, money, ruleTotal, splitsCommission, STATUS_LABEL, today, type PayoutRule, type SaleInput, type Status } from "@/lib/api";
 
 // Rules load once per page and are shared by every sale form on it.
 let rulesOnce: Promise<PayoutRule[]> | null = null;
@@ -82,7 +82,19 @@ export default function SaleForm({ initial, submitLabel = "Save sale", onSave, o
           </select>
         </label>
       )}
-      {rule ? (
+      {rule && splitsCommission(rule) ? (
+        <>
+          <label>Your commission ($)
+            <input type="number" min="0" step="0.01" inputMode="decimal" value={sale.commission || ""} onChange={(e) => set("commission", num(e.target.value))} required />
+          </label>
+          {sale.commission > 0 && (
+            <div className="rule-calc">
+              <span className="muted">Paid as</span>
+              <small>{rule.parts.map((p) => `${money((sale.commission * p.amount) / 100)} ${p.when === "signing" ? "at signing" : p.when === "next_payday" ? "next payday" : `on day ${p.days}`}`).join(" · ")}</small>
+            </div>
+          )}
+        </>
+      ) : rule ? (
         <div className="rule-calc">
           <span className="muted">Your commission</span>
           <b>{money(ruleTotal(rule, sale.sale_amount))}</b>
