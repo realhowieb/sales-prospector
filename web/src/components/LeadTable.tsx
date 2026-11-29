@@ -150,7 +150,8 @@ export default function LeadTable<T extends Record<string, unknown>>({ rows, col
       </div>
       {msg && <div className={`notice ${msg.kind}`}>{msg.text}</div>}
       <div className="scroll">
-        <table>
+        {/* On phones the table turns into one card per lead (globals.css, .lead-table). */}
+        <table className="lead-table">
           <thead>
             <tr>
               <th className="check" aria-label="Select" />
@@ -178,13 +179,13 @@ export default function LeadTable<T extends Record<string, unknown>>({ rows, col
                     )}
                   </td>
                   {columns.map((c) => (
-                    <td key={c.key} className={c.className}>
+                    <td key={c.key} className={c.className} data-label={c.label}>
                       {/* Table cells ignore min-width; an inner block keeps text columns readable. */}
                       <div className="cell">{c.render ? c.render(r) : String(r[c.key] ?? "")}</div>
                     </td>
                   ))}
                   {details && (
-                    <td className="nowrap">
+                    <td className="nowrap more">
                       <button className="small ghost" aria-expanded={isOpen}
                         onClick={() => setOpen((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; })}>
                         {isOpen ? "Hide" : "Details"}
