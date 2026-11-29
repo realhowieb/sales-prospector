@@ -131,7 +131,8 @@ td.wrap .cell { min-width: 240px; max-width: 420px; }
 .card textarea { width: 100%; min-height: 60px; resize: vertical; }
 
 @media (max-width: 720px) {
-  .topbar { flex-wrap: wrap; gap: 8px; }
+  /* Three rows tall on a phone: scroll away with the page instead of covering a quarter of the screen. */
+  .topbar { flex-wrap: wrap; gap: 8px; position: static; }
   /* Every page link visible: its own full row (flex-basis, not width, which flex: 1 overrode), wrapping
      instead of scrolling sideways, so nothing hides past the edge. */
   .topbar nav { order: 3; flex: 1 1 100%; flex-wrap: wrap; overflow: visible; }
