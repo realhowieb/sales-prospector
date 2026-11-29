@@ -62,6 +62,16 @@ Setup:
    signs in only through accounts.hsfinest.com). Custom domain `payday.hsfinest.com`.
 4. Redeploy accounts.hsfinest.com so its app list shows Payday.
 
+## Checks
+
+- `pytest` runs the API and core logic tests.
+- [`e2e/`](e2e/) clicks through the main flows of the FirstKnock, Payday and Crew websites in a real browser
+  (Playwright), against a fake API: adding Discover leads to the pipeline, phone layout, a saved route
+  check-off, logging a Payday sale and the free limit, and joining a Crew team. Build the sites with
+  `NEXT_PUBLIC_SUPABASE_URL=https://e2e.supabase.co` (and `NEXT_PUBLIC_ACCOUNTS_URL` for Payday and Crew),
+  then `cd e2e && npm install && npx playwright test`. CI runs both on every pull request.
+- Error alerts: set `SENTRY_DSN` on the FirstKnock API (Render) to send unexpected errors to Sentry.
+
 ## Plans (HS Finest Sales Pro and Sales Team)
 
 One plan covers the HS Finest sales apps (FirstKnock, Payday and Crew), on the shared HS Finest account.

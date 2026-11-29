@@ -1,0 +1,99 @@
+import { expect, test } from "@playwright/test";
+import { fail, fakeApi, FIRSTKNOCK, signIn } from "./helpers";
+
+const OPTIONS = { territories: {}, metros: ["Peninsula, CA"], categories: ["Auto Services", "Restaurant & Café"], profiles: ["Security"],
+  stages: ["New lead", "Contacted", "Qualified", "Won", "Passed"], trades: [] };
+// Discover ids come from OpenStreetMap and contain a slash: this is what broke "Add to pipeline".
+const PROSPECTS = [
+  { id: "node/101", name: "KY's Auto Repair", category: "Auto Services", phone: "+1-650-364-7766", website: "", address: "2633 El Camino Real", score: 100, heat: "Hot", insight: "No website.", lat: 37.47, lon: -122.21 },
+  { id: "way/202", name: "Lynn Auto Machine", category: "Auto Services", phone: "", website: "", address: "1428 El Camino Real", score: 95, heat: "Hot", insight: "No website.", lat: 37.48, lon: -122.22 },
+  { id: "node/303", name: "Primo Auto Service", category: "Auto Services", phone: "", website: "primo.example", address: "1612 El Camino Real", score: 80, heat: "Warm", insight: "", lat: 37.49, lon: -122.23 },
+];
+
+async function discoverPage(page: import("@playwright/test").Page) {
+  const saved: string[] = [];
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => OPTIONS,
+    "GET /v1/discover": () => ({ area: "Peninsula, CA", count: PROSPECTS.length, prospects: PROSPECTS, limited: false }),
+    "GET /v1/pipeline": () => ({ count: saved.length, entries: [] }),
+    "PUT /v1/pipeline/*": (c) => { saved.push(decodeURIComponent(c.path.replace("/v1/pipeline/", ""))); return { prospect_id: saved.at(-1) }; },
+  });
+  await page.goto(`${FIRSTKNOCK}/discover/`);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText("KY's Auto Repair")).toBeVisible();
+  return { calls, saved };
+}
+
+test("Discover: add picked leads (ids with a slash) to the pipeline", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  const { calls, saved } = await discoverPage(page);
+  const boxes = page.locator(".lead-table input[type=checkbox]");
+  await boxes.nth(0).check();
+  await boxes.nth(1).check();
+  await page.getByRole("button", { name: /Add 2 to pipeline/ }).click();
+  await expect(page.getByText("Added 2 to My Pipeline.")).toBeVisible();
+  expect(saved).toEqual(["node/101", "way/202"]);
+  // The id travels escaped, so the API sees one path segment.
+  expect(calls.filter((c) => c.method === "PUT").map((c) => c.path)).toEqual(["/v1/pipeline/node%2F101", "/v1/pipeline/way%2F202"]);
+});
+
+test("Discover on a phone: one card per lead, checkbox and name visible", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await signIn(context, { pro: true });
+  const page = await context.newPage();
+  await discoverPage(page);
+  await expect(page.locator(".lead-table thead")).toBeHidden();
+  const card = page.locator(".lead-table tbody tr").first();
+  const box = await card.boundingBox();
+  expect(box!.width).toBeLessThanOrEqual(390); // no sideways scrolling
+  await expect(card.locator("input[type=checkbox]")).toBeVisible();
+  await expect(card.getByText("KY's Auto Repair")).toBeVisible();
+  await context.close();
+});
+
+test("A server error reads as plain advice, not 'Not Found'", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => OPTIONS,
+    "GET /v1/discover": () => ({ area: "Peninsula, CA", count: 1, prospects: PROSPECTS.slice(0, 1), limited: false }),
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+    "PUT /v1/pipeline/*": () => fail(404, "Not Found"),
+  });
+  await page.goto(`${FIRSTKNOCK}/discover/`);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.locator(".lead-table input[type=checkbox]").first().check();
+  await page.getByRole("button", { name: /Add 1 to pipeline/ }).click();
+  await expect(page.getByText(/didn't go through/)).toBeVisible();
+  await expect(page.getByText("Not Found", { exact: true })).toHaveCount(0);
+});
+
+test("Saved route: check off a stop logs the visit on the lead and ticks the stop", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  const route = {
+    id: 7, name: "Sat · Redwood City", start: null, visits: {} as Record<string, { outcome: string; at: string }>,
+    stops: PROSPECTS.map((p) => ({ id: p.id, name: p.name, address: p.address, lat: p.lat, lon: p.lon })),
+  };
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/routes/7": () => route,
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+    "PUT /v1/pipeline/*": (c) => ({ prospect_id: decodeURIComponent(c.path.split("/").pop()!), ...(c.body as object) }),
+    "POST /v1/routes/7/visit": (c) => {
+      const b = c.body as { stop_id: string; outcome: string };
+      route.visits[b.stop_id] = { outcome: b.outcome, at: new Date().toISOString() };
+      return route;
+    },
+  });
+  await page.route("**/tile.openstreetmap.org/**", (r) => r.abort());
+  await page.goto(`${FIRSTKNOCK}/routes/view/?id=7`);
+  await expect(page.getByRole("heading", { name: "Sat · Redwood City" })).toBeVisible();
+  await page.getByRole("group", { name: "Log a visit at KY's Auto Repair" }).getByRole("button", { name: "Talked to owner" }).click();
+  await expect(page.getByText(/Talked to owner ·/)).toBeVisible();
+  await expect(page.getByText("1 / 3")).toBeVisible();
+  const put = calls.find((c) => c.method === "PUT")!;
+  expect(put.path).toBe("/v1/pipeline/node%2F101");
+  expect(put.body).toMatchObject({ outcome: "Talked to owner", stage: "Contacted" });
+  expect(calls.find((c) => c.path === "/v1/routes/7/visit")!.body).toEqual({ stop_id: "node/101", outcome: "Talked to owner" });
+});
