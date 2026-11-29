@@ -104,7 +104,7 @@ export type Summary = {
   history: { month: string; earned: number }[];
 };
 
-export type PaydaySettings = { monthly_goal: number; tax_rate: number };
+export type PaydaySettings = { monthly_goal: number; tax_rate: number; late_alerts?: boolean | null };
 
 export type WonDeal = { prospect_id: string; name: string; category: string; outcome: string };
 

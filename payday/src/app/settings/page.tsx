@@ -17,7 +17,7 @@ export default function Settings() {
   return (
     <div className="page" style={{ maxWidth: 640 }}>
       <h1>Goal &amp; taxes</h1>
-      <p className="lede">Set what you&apos;re aiming for each month and how much of every check to keep for taxes.</p>
+      <p className="lede">Set what you&apos;re aiming for each month, how much of every check to keep for taxes, and whether to get an email when a payment is late.</p>
       <form
         className="panel form"
         onSubmit={async (e) => {
@@ -47,6 +47,15 @@ export default function Settings() {
           25–30% is a common rule of thumb; your tax preparer can give you the right number. At {s.tax_rate}%, a{" "}
           {money(1000)} check means keeping {money(1000 * s.tax_rate / 100)}.
         </p>
+        {s.late_alerts !== null && s.late_alerts !== undefined && (
+          <label className="wide check">
+            <input type="checkbox" checked={s.late_alerts} onChange={(e) => setS({ ...s, late_alerts: e.target.checked })} />
+            <span>
+              <b>Email me when a payment is late</b>
+              <span className="muted"> · the morning after a payment&apos;s expected date passes without it marked as received, then a weekly reminder while it&apos;s still missing.</span>
+            </span>
+          </label>
+        )}
         <div className="row wide">
           <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
           {msg && <span className={`notice ${msg.kind}`}>{msg.text}</span>}

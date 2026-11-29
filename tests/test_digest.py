@@ -141,10 +141,13 @@ class DigestApiTests(unittest.TestCase):
     def test_scheduler_needs_secret(self):
         self.assertEqual(self.client.post("/internal/digest/run").status_code, 403)
         self.assertEqual(self.client.post("/internal/digest/run", headers={"X-Digest-Secret": "nope"}).status_code, 403)
-        with mock.patch.object(digest, "run_all", return_value={"sent": 0}) as run:
+        from api import payday_alerts
+        with mock.patch.object(digest, "run_all", return_value={"sent": 0}) as run, \
+                mock.patch.object(payday_alerts, "run_all", return_value={"sent": 1}) as late:
             r = self.client.post("/internal/digest/run", headers={"X-Digest-Secret": "s3cret"})
-        self.assertEqual(r.json(), {"sent": 0})
+        self.assertEqual(r.json(), {"sent": 0, "payday_late": {"sent": 1}})
         run.assert_called_once()
+        late.assert_called_once()
 
     def test_settings_default_off_then_saved(self):
         with mock.patch.object(digest, "get_subscription", return_value=None):
