@@ -166,6 +166,26 @@ def get_team(settings: Settings, team_id: str) -> dict | None:
     return rows[0] if rows else None
 
 
+PLAN_FIELDS = "plan_status,stripe_customer_id,stripe_subscription_id,seats,plan_renews_at"
+FREE_PLAN = {"plan_status": "free", "stripe_customer_id": None, "stripe_subscription_id": None, "seats": 0,
+             "plan_renews_at": None}
+
+
+def team_plan(settings: Settings, team_id: str) -> dict:
+    """The team's HS Finest Sales Team plan fields (free if migration 025 hasn't been run)."""
+    r = requests.get(_url(settings, "crew_teams"), headers=_headers(settings),
+                     params={"select": PLAN_FIELDS, "id": f"eq.{team_id}"}, timeout=20)
+    if r.status_code == 400:
+        return dict(FREE_PLAN)
+    _check(r)
+    rows = r.json()
+    return {**FREE_PLAN, **(rows[0] if rows else {})}
+
+
+def rep_count(members: list[dict]) -> int:
+    return sum(1 for m in members if m.get("role") == "rep")
+
+
 def team_by_code(settings: Settings, code: str) -> dict | None:
     r = requests.get(_url(settings, "crew_teams"), headers=_headers(settings),
                      params={"select": "id,name", "join_code": f"eq.{code}"}, timeout=20)

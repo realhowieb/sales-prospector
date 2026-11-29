@@ -17,6 +17,7 @@ class User:
     email: str
     pro: bool = False
     customer_id: str = ""
+    plan_source: str = ""  # "personal" (pays for Sales Pro), "team" (on a paid Crew team), or ""
 
 
 def get_settings() -> Settings:
@@ -40,5 +41,8 @@ def current_user(authorization: str = Header(default=""), settings: Settings = D
     if not data or not data.get("id"):
         raise HTTPException(401, "Your session expired. Sign in again.")
     meta = data.get("app_metadata") or {}
+    personal = billing.is_pro(meta)
+    team = not personal and cached(("teampro", data["id"]), 60, lambda: billing.team_pro_for_user(settings, data["id"]))
     return User(id=data["id"], email=(data.get("email") or "").strip().lower(),
-                pro=billing.is_pro(meta), customer_id=meta.get("stripe_customer_id") or "")
+                pro=personal or team, customer_id=meta.get("stripe_customer_id") or "",
+                plan_source="personal" if personal else "team" if team else "")

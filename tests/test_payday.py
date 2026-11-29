@@ -87,6 +87,9 @@ class PaydayRouteTests(unittest.TestCase):
         main.app.dependency_overrides[current_user] = lambda: User("u-1", "rep@example.com")
         main.app.dependency_overrides[get_settings] = lambda: SETTINGS
         self.client = TestClient(main.app)
+        self.count = mock.patch.object(payday, "count_logged_since", return_value=0)
+        self.count.start()
+        self.addCleanup(self.count.stop)
 
     def tearDown(self):
         main.app.dependency_overrides.clear()

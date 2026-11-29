@@ -99,7 +99,7 @@ export default function Landing({ trade }: { trade?: TradeCopy }) {
             <Link className="button ghost" href={signup}>Start free</Link>
           </div>
           <div className="panel plan featured">
-            <h3>Pro</h3>
+            <h3>HS Finest Sales Pro</h3>
             <p className="price">${PRICES.month}<small>/month</small></p>
             <p className="muted" style={{ marginTop: -6 }}>or ${PRICES.year}/year — two months free</p>
             <ul>
@@ -107,6 +107,7 @@ export default function Landing({ trade }: { trade?: TradeCopy }) {
               <li>Monday email of new leads</li>
               <li>Phone &amp; email lookup</li>
               <li>Unlimited pipeline and CSV export</li>
+              <li>Payday Pro included: track every commission</li>
             </ul>
             <Link className="button" href={signup}>Start free, upgrade anytime</Link>
           </div>

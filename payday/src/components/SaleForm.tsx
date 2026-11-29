@@ -82,7 +82,7 @@ export default function SaleForm({ initial, submitLabel = "Save sale", onSave, o
       <div className="row wide">
         <button type="submit" disabled={busy}>{busy ? "Saving…" : submitLabel}</button>
         {onCancel && <button type="button" className="ghost" onClick={onCancel}>Cancel</button>}
-        {error && <span className="notice error">{error}</span>}
+        {error && <span className="notice error">{error}{/Upgrade/.test(error) && <> <a href="/plan/">See plans</a></>}</span>}
       </div>
     </form>
   );

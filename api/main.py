@@ -20,6 +20,7 @@ Crew (crew.hsfinest.com, teams for sales managers):
 GET/POST/PUT/DELETE /v1/crew · POST /v1/crew/join · POST /v1/crew/leave · POST /v1/crew/code
 PUT/DELETE /v1/crew/members/{user_id} · GET /v1/crew/leaderboard?period=today|week|month&metric=…
 GET/POST /v1/crew/contests · DELETE /v1/crew/contests/{id}
+POST /v1/crew/billing/checkout · POST /v1/crew/billing/portal   HS Finest Sales Team plan (managers)
 POST /internal/digest/run            daily scheduler (X-Digest-Secret header)
 OpenAPI docs at /docs.
 """
@@ -258,7 +259,9 @@ def healthz() -> dict:
 @app.get("/v1/me")
 def me(user: User = Depends(current_user)) -> dict:
     return {"id": user.id, "email": user.email, "plan": "pro" if user.pro else "free",
-            "limits": None if user.pro else {"leads": billing.FREE_LEADS, "pipeline": billing.FREE_PIPELINE}}
+            "plan_name": billing.PLAN_NAME if user.pro else "Free", "plan_source": user.plan_source or None,
+            "limits": None if user.pro else {"leads": billing.FREE_LEADS, "pipeline": billing.FREE_PIPELINE,
+                                             "payday_sales_per_month": billing.PAYDAY_FREE_SALES}}
 
 
 @app.get("/v1/options")
@@ -401,7 +404,7 @@ def pipeline_put(prospect_id: str, entry: PipelineEntry, user: User = Depends(cu
         raise HTTPException(422, "Bad prospect id.")
     if not user.pro and not pipe.has_entry(settings, user, prospect_id) \
             and pipe.count_entries(settings, user) >= billing.FREE_PIPELINE:
-        raise HTTPException(402, f"Free accounts can save {billing.FREE_PIPELINE} leads. Upgrade to Pro for unlimited.")
+        raise HTTPException(402, f"Free accounts can save {billing.FREE_PIPELINE} leads. Upgrade to HS Finest Sales Pro for unlimited.")
     data = entry.model_dump()
     data["next_follow_up"] = entry.next_follow_up.isoformat() if entry.next_follow_up else None
     for key in OPTIONAL_PIPELINE_FIELDS:
@@ -503,6 +506,9 @@ def payday_sales(user: User = Depends(current_user), settings: Settings = Depend
 @app.post("/v1/payday/sales")
 def payday_create(body: PaydaySale, user: User = Depends(current_user),
                   settings: Settings = Depends(get_settings)) -> dict:
+    if not user.pro and payday.count_logged_since(settings, user, date.today().replace(day=1)) >= billing.PAYDAY_FREE_SALES:
+        raise HTTPException(402, f"Free accounts can log {billing.PAYDAY_FREE_SALES} sales a month. "
+                                 f"Upgrade to {billing.PLAN_NAME} for unlimited.")
     return payday.create_sale(settings, user, payday.clean_sale(body.model_dump()), body.prospect_id)
 
 
@@ -596,12 +602,30 @@ def _crew_view(settings: Settings, user: User) -> dict:
     members = crew.list_members(settings, me["team_id"])
     if not manager:  # reps see teammates' names and territories, not their emails
         members = [{k: v for k, v in m.items() if k != "email"} for m in members]
+    plan = crew.team_plan(settings, me["team_id"])
+    reps = crew.rep_count(members)
+    paid = billing.team_plan_active(plan["plan_status"])
     return {
         "team": {"id": team.get("id"), "name": team.get("name"), **({"join_code": team.get("join_code")} if manager else {})},
         "me": {"user_id": user.id, "role": me["role"], "display_name": me["display_name"], "territory": me["territory"]},
         "members": members,
         "metrics": crew.METRICS,
+        "plan": {"name": billing.TEAM_PLAN_NAME if paid else "Free", "paid": paid, "reps": reps,
+                 "free_reps": billing.FREE_TEAM_REPS, "seat_price": 25,
+                 **({"status": plan["plan_status"], "seats": plan["seats"], "renews_at": plan["plan_renews_at"],
+                     "has_billing": bool(plan["stripe_customer_id"])} if manager else {})},
     }
+
+
+def _crew_sync_seats(settings: Settings, team_id: str) -> None:
+    """Keep a paid team's Stripe seat count equal to its reps. A Stripe hiccup doesn't undo the membership change."""
+    plan = crew.team_plan(settings, team_id)
+    if not billing.team_plan_active(plan["plan_status"]) or not plan["stripe_subscription_id"]:
+        return
+    try:
+        billing.sync_team_seats(settings, plan["stripe_subscription_id"], crew.rep_count(crew.list_members(settings, team_id)))
+    except HTTPException:
+        pass
 
 
 @app.get("/v1/crew")
@@ -625,6 +649,8 @@ def crew_rename(body: CrewRename, user: User = Depends(current_user), settings: 
 @app.delete("/v1/crew")
 def crew_delete(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
     me = _crew_manager(settings, user)
+    if billing.team_plan_active(crew.team_plan(settings, me["team_id"])["plan_status"]):
+        raise HTTPException(409, "Cancel the team plan in Manage billing before deleting the team.")
     crew.delete_team(settings, me["team_id"])
     return {"team": None}
 
@@ -634,9 +660,15 @@ def crew_join(body: CrewJoin, user: User = Depends(current_user), settings: Sett
     team = crew.team_by_code(settings, crew.clean_code(body.code))
     if not team:
         raise HTTPException(404, "That join code doesn't match a team. Check it with your manager.")
-    if crew.count_members(settings, team["id"]) >= crew.MAX_MEMBERS:
+    members = crew.list_members(settings, team["id"])
+    if len(members) >= crew.MAX_MEMBERS:
         raise HTTPException(409, "That team is full.")
+    if crew.rep_count(members) >= billing.FREE_TEAM_REPS \
+            and not billing.team_plan_active(crew.team_plan(settings, team["id"])["plan_status"]):
+        raise HTTPException(402, f"This team is on the free plan (up to {billing.FREE_TEAM_REPS} reps). "
+                                 f"Ask your manager to start the {billing.TEAM_PLAN_NAME} plan.")
     crew.add_member(settings, team["id"], user, body.display_name.strip(), "rep")
+    _crew_sync_seats(settings, team["id"])
     return _crew_view(settings, user)
 
 
@@ -646,6 +678,7 @@ def crew_leave(user: User = Depends(current_user), settings: Settings = Depends(
     if me["role"] == "manager":
         raise HTTPException(409, "You manage this team. Delete the team instead of leaving it.")
     crew.remove_member(settings, me["team_id"], user.id)
+    _crew_sync_seats(settings, me["team_id"])
     return {"team": None}
 
 
@@ -677,6 +710,7 @@ def crew_member_remove(member_id: str, user: User = Depends(current_user),
     if member_id == user.id:
         raise HTTPException(409, "You manage this team. Delete the team instead of removing yourself.")
     crew.remove_member(settings, me["team_id"], member_id)
+    _crew_sync_seats(settings, me["team_id"])
     return _crew_view(settings, user)
 
 
@@ -743,19 +777,48 @@ def crew_contest_delete(contest_id: int, user: User = Depends(current_user),
 
 class CheckoutBody(BaseModel):
     interval: str = Field("month", pattern="^(month|year)$")
+    return_to: str = Field("", max_length=500)  # an HS Finest page to come back to (FirstKnock's Account page if blank)
+
+
+class PortalBody(BaseModel):
+    return_to: str = Field("", max_length=500)
 
 
 @app.post("/v1/billing/checkout")
 def billing_checkout(body: CheckoutBody, user: User = Depends(current_user),
                      settings: Settings = Depends(get_settings)) -> dict:
+    if user.plan_source == "team":
+        raise HTTPException(409, f"Your team's plan already includes {billing.PLAN_NAME}.")
     if user.pro:
-        raise HTTPException(409, "You're already on Pro.")
-    return {"url": billing.checkout_url(settings, user.id, user.email, body.interval, user.customer_id)}
+        raise HTTPException(409, f"You're already on {billing.PLAN_NAME}.")
+    return {"url": billing.checkout_url(settings, user.id, user.email, body.interval, user.customer_id, body.return_to)}
 
 
 @app.post("/v1/billing/portal")
-def billing_portal(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
-    return {"url": billing.portal_url(settings, user.customer_id)}
+def billing_portal(body: PortalBody | None = None, user: User = Depends(current_user),
+                   settings: Settings = Depends(get_settings)) -> dict:
+    return {"url": billing.portal_url(settings, user.customer_id, body.return_to if body else "")}
+
+
+@app.post("/v1/crew/billing/checkout")
+def crew_billing_checkout(body: CheckoutBody, user: User = Depends(current_user),
+                          settings: Settings = Depends(get_settings)) -> dict:
+    me = _crew_manager(settings, user)
+    plan = crew.team_plan(settings, me["team_id"])
+    if billing.team_plan_active(plan["plan_status"]):
+        raise HTTPException(409, f"This team is already on {billing.TEAM_PLAN_NAME}.")
+    reps = crew.rep_count(crew.list_members(settings, me["team_id"]))
+    return {"url": billing.team_checkout_url(settings, me["team_id"], user.id, user.email, body.interval, reps,
+                                             plan["stripe_customer_id"] or "", body.return_to)}
+
+
+@app.post("/v1/crew/billing/portal")
+def crew_billing_portal(body: PortalBody | None = None, user: User = Depends(current_user),
+                        settings: Settings = Depends(get_settings)) -> dict:
+    me = _crew_manager(settings, user)
+    plan = crew.team_plan(settings, me["team_id"])
+    return {"url": billing.portal_url(settings, plan["stripe_customer_id"] or "",
+                                      body.return_to if body else "https://crew.hsfinest.com/team/")}
 
 
 @app.post("/webhooks/stripe")

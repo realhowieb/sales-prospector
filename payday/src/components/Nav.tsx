@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { usePlan } from "@/lib/plan";
 import { ACCOUNTS_URL, accountsLogoutUrl } from "@/lib/supabase";
 import { useSession } from "./AuthGate";
 
@@ -14,6 +15,7 @@ const LINKS = [
 export default function Nav() {
   const session = useSession();
   const pathname = usePathname() ?? "/";
+  const { pro, loaded } = usePlan();
   if (!session) return null;
   return (
     <header className="topbar">
@@ -28,6 +30,7 @@ export default function Nav() {
         ))}
       </nav>
       <div className="account">
+        {loaded && <Link href="/plan/" className={pro ? "plan-pill pro" : "plan-pill"}>{pro ? "Sales Pro" : "⭐ Upgrade"}</Link>}
         <a className="muted email" href={`${ACCOUNTS_URL}/`} title="Your HS Finest account">{session.user.email}</a>
         <button className="ghost" onClick={() => location.assign(accountsLogoutUrl(`${location.origin}/welcome/`))}>
           Sign out

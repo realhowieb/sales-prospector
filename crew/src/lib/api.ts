@@ -57,7 +57,15 @@ export type CrewView =
       me: { user_id: string; role: "manager" | "rep"; display_name: string; territory: string };
       members: Member[];
       metrics: Record<Metric, string>;
+      plan?: TeamPlan;
     };
+export type TeamPlan = {
+  name: string; paid: boolean; reps: number; free_reps: number; seat_price: number;
+  // managers only
+  status?: string; seats?: number; renews_at?: string | null; has_billing?: boolean;
+};
+export const SALES_PRO = "HS Finest Sales Pro";
+export const TEAM_PLAN = "HS Finest Sales Team";
 export type TeamView = Exclude<CrewView, { team: null }>;
 
 export type Row = {
