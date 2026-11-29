@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import SaleForm from "@/components/SaleForm";
-import { api, day, moneyExact, STATUS_LABEL, today, type Sale, type SaleInput, type Status } from "@/lib/api";
+import { api, day, moneyExact, STATUS_LABEL, today, type Payout, type Sale, type SaleInput, type Status } from "@/lib/api";
 
 type Filter = "all" | Status;
 
 function csv(rows: Sale[]): string {
-  const cols: (keyof Sale)[] = ["sold_on", "customer", "product", "sale_amount", "commission", "status", "expected_pay_date", "paid_on", "note"];
+  const cols: (keyof Sale)[] = ["sold_on", "deal_ref", "customer", "product", "sale_amount", "commission", "status", "expected_pay_date", "paid_on", "note"];
   const esc = (v: unknown) => {
     const s = v == null ? "" : String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -17,6 +17,7 @@ function csv(rows: Sale[]): string {
 
 export default function Sales() {
   const [sales, setSales] = useState<Sale[] | null>(null);
+  const [payouts, setPayouts] = useState<Record<number, Payout[]>>({});
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<number | null>(null);
@@ -24,7 +25,11 @@ export default function Sales() {
 
   const load = useCallback(async () => {
     try {
-      setSales((await api<{ sales: Sale[] }>("/v1/payday/sales")).sales);
+      const r = await api<{ sales: Sale[]; payouts?: Payout[] }>("/v1/payday/sales");
+      const bySale: Record<number, Payout[]> = {};
+      for (const p of r.payouts ?? []) (bySale[p.sale_id] ??= []).push(p);
+      setPayouts(bySale);
+      setSales(r.sales);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -46,6 +51,16 @@ export default function Sales() {
   const setStatus = async (sale: Sale, status: Status) => {
     try {
       await save(sale.id, { ...sale, status, paid_on: status === "paid" ? today() : sale.paid_on });
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  /** One scheduled payment landed (or didn't). The server moves the sale's status along. */
+  const setPayout = async (p: Payout, status: Status) => {
+    try {
+      await api(`/v1/payday/payouts/${p.id}`, { method: "PUT", body: { status, paid_on: status === "paid" ? today() : null } });
+      await load();
     } catch (err) {
       setError((err as Error).message);
     }
@@ -114,12 +129,25 @@ export default function Sales() {
                       </span>
                       <div className="muted" style={{ fontSize: "0.78rem" }}>
                         {s.status === "paid" && s.paid_on && `on ${day(s.paid_on)}`}
-                        {s.status === "pending" && s.expected_pay_date && `due ${day(s.expected_pay_date)}`}
+                        {s.status === "pending" && s.expected_pay_date && !payouts[s.id]?.length && `due ${day(s.expected_pay_date)}`}
                       </div>
+                      {payouts[s.id]?.length ? (
+                        <ul className="payout-list">
+                          {payouts[s.id].map((p) => (
+                            <li key={p.id} className={p.status}>
+                              <span>{p.label} · <b>{moneyExact(p.amount)}</b>
+                                <span className="muted"> · {p.status === "paid" ? `paid ${p.paid_on ? day(p.paid_on) : ""}` : p.status === "pending" ? (p.expected_on ? `${p.expected_on < today() ? "was due" : "due"} ${day(p.expected_on)}` : "no date") : STATUS_LABEL[p.status].toLowerCase()}</span>
+                              </span>
+                              {p.status === "pending" && <button className="small ghost" onClick={() => setPayout(p, "paid")}>Paid</button>}
+                              {p.status === "paid" && <button className="small ghost link" onClick={() => setPayout(p, "pending")} title="Not paid after all">Undo</button>}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
                     </td>
                     <td className="actions-cell">
                       <div className="actions">
-                        {s.status === "pending" && <button className="small" onClick={() => setStatus(s, "paid")}>Paid</button>}
+                        {s.status === "pending" && <button className="small" onClick={() => setStatus(s, "paid")}>{payouts[s.id]?.length ? "All paid" : "Paid"}</button>}
                         {s.status === "paid" && <button className="small ghost" onClick={() => setStatus(s, "clawed_back")}>Clawback</button>}
                         <button className="small ghost" onClick={() => setEditing(s.id)}>Edit</button>
                         <button className="small ghost" onClick={() => remove(s)} aria-label="Delete">✕</button>

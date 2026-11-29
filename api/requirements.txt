@@ -6,3 +6,4 @@ uvicorn[standard]==0.32.1
 requests>=2.31
 httpx==0.28.1  # TestClient
 sentry-sdk==2.19.2  # error alerts; on only when SENTRY_DSN is set
+anthropic==2.14.0  # reads unusual payout-rule wording in Payday; on only when ANTHROPIC_API_KEY is set

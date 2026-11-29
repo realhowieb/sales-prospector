@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { api, downloadCsv, parseCsv, toCsv, type Options, type PipelineEntry } from "@/lib/api";
+import { PAYDAY_URL } from "@/lib/planData";
 import { addressFromNote, buildIcs, downloadFile, localDate, visitFields, VISITS } from "@/lib/field";
 
 const CALL_LIST = "Call list";
@@ -56,7 +57,7 @@ export default function Pipeline() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entries, filter, stages, today]);
 
-  async function save(entry: PipelineEntry, extra: Partial<PipelineEntry> = {}, knock?: ReturnType<typeof visitFields>) {
+  async function save(entry: PipelineEntry, extra: Partial<PipelineEntry> = {}, knock?: ReturnType<typeof visitFields>): Promise<boolean> {
     const next = { ...entry, ...extra };
     setSaving(entry.prospect_id);
     setError("");
@@ -79,8 +80,10 @@ export default function Pipeline() {
       const saved = await api<PipelineEntry>(`/v1/pipeline/${encodeURIComponent(entry.prospect_id)}`, { method: "PUT", body });
       movedRef.current.delete(entry.prospect_id);
       setEntries((prev) => (prev ?? []).map((e) => (e.prospect_id === saved.prospect_id ? { ...e, ...next, ...saved } : e)));
+      return true;
     } catch (e) {
       setError((e as Error).message);
+      return false;
     } finally {
       setSaving("");
     }
@@ -296,6 +299,12 @@ export default function Pipeline() {
                   <div className="row">
                     <button disabled={saving === e.prospect_id} onClick={() => save(e)}>{saving === e.prospect_id ? "Saving…" : "Save"}</button>
                     <button className="ghost" disabled={saving === e.prospect_id} onClick={() => logCall(e)}>Log call</button>
+                    {e.stage === "Won" && (
+                      <button className="ghost" disabled={saving === e.prospect_id} title="Save, then log the commission in Payday"
+                        onClick={async () => { if (await save(e)) location.assign(`${PAYDAY_URL}/?won=${encodeURIComponent(e.prospect_id)}&customer=${encodeURIComponent(e.name || "")}`); }}>
+                        💵 Log in Payday
+                      </button>
+                    )}
                     <span style={{ flex: 1 }} />
                     <button className="ghost" onClick={() => remove(e.prospect_id)}>Remove</button>
                   </div>

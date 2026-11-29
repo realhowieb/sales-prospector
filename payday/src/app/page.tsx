@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import CashFlow from "@/components/CashFlow";
 import SaleForm, { blankSale } from "@/components/SaleForm";
-import { api, day, FIRSTKNOCK_URL, money, monthLabel, today, type Sale, type SaleInput, type Summary, type WonDeal } from "@/lib/api";
+import { api, day, FIRSTKNOCK_URL, money, monthLabel, today, type Sale, type SaleInput, type Payment, type Summary, type Timeline, type WonDeal } from "@/lib/api";
 
 function shiftMonth(ym: string, by: number): string {
   const [y, m] = ym.split("-").map(Number);
@@ -15,20 +16,36 @@ export default function Dashboard() {
   const thisMonth = today().slice(0, 7);
   const [month, setMonth] = useState(thisMonth);
   const [summary, setSummary] = useState<Summary | null>(null);
+  const [timeline, setTimeline] = useState<Timeline | null>(null);
   const [won, setWon] = useState<WonDeal[]>([]);
   const [logging, setLogging] = useState<WonDeal | null>(null);
+  const openedWon = useRef(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
 
   const load = useCallback(async () => {
     try {
       setError("");
-      const [s, w] = await Promise.all([
+      const [s, w, t] = await Promise.all([
         api<Summary>("/v1/payday/summary", { query: { month, today: today() } }),
         api<{ deals: WonDeal[] }>("/v1/payday/won").catch(() => ({ deals: [] })),
+        api<Timeline>("/v1/payday/timeline", { query: { today: today() } }).catch(() => null),
       ]);
       setSummary(s);
       setWon(w.deals);
+      // Opened from FirstKnock's "Log in Payday" on a Won lead: open the form for that deal, filled in.
+      const q = new URLSearchParams(location.search);
+      const wonId = q.get("won");
+      if (wonId && !openedWon.current) {
+        openedWon.current = true;
+        history.replaceState(null, "", location.pathname);
+        const deal = w.deals.find((d) => d.prospect_id === wonId);
+        if (deal) {
+          setLogging(deal);
+          setTimeout(() => document.getElementById("won-log")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+        } else setNote(`${q.get("customer") || "That deal"} is already logged in Payday.`);
+      }
+      setTimeline(t);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -41,6 +58,19 @@ export default function Dashboard() {
     setLogging(null);
     setNote(`Logged ${money(sale.commission)} for ${sale.customer || "that sale"}.`);
     await load();
+  };
+
+  /** "Got it" on one payment: a scheduled payment is marked on its own; a sale without a schedule as a whole. */
+  const gotPayment = async (p: Payment) => {
+    try {
+      if (p.payout_id) {
+        await api(`/v1/payday/payouts/${p.payout_id}`, { method: "PUT", body: { status: "paid", paid_on: today() } });
+        setNote(`Marked ${money(p.amount)} from ${p.customer || "that sale"} (${p.label}) as paid.`);
+        await load();
+      } else await markPaid(p.sale_id);
+    } catch (err) {
+      setError((err as Error).message);
+    }
   };
 
   const markPaid = async (id: number) => {
@@ -76,6 +106,8 @@ export default function Dashboard() {
 
       {error && <div className="notice error">{error}</div>}
       {note && <div className="notice ok">{note}</div>}
+
+      {timeline && <CashFlow t={timeline} onPaid={gotPayment} />}
 
       {s && (
         <>
@@ -120,25 +152,11 @@ export default function Dashboard() {
             </section>
 
             <section className="panel">
-              <h2>Coming payouts</h2>
-              {s.upcoming.length ? (
-                <ul className="list">
-                  {s.upcoming.map((u) => {
-                    const late = u.expected_pay_date < today();
-                    return (
-                      <li key={u.id}>
-                        <span>{u.customer || "Sale"} · <b>{money(u.commission)}</b></span>
-                        <span className="actions">
-                          <span className={`status-tag ${late ? "overdue" : "pending"}`}>{late ? "Late · " : ""}{day(u.expected_pay_date)}</span>
-                          <button className="small ghost" onClick={() => markPaid(u.id)}>Mark paid</button>
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : <p className="muted">Add an expected pay date to a sale and it shows up here.</p>}
-              <p className="muted" style={{ marginBottom: 0 }}>
-                Paid so far in {month.slice(0, 4)}: <b>{money(s.ytd_paid)}</b> · keep about <b>{money(s.ytd_tax_set_aside)}</b> for taxes.
+              <h2>Taxes</h2>
+              <p style={{ marginTop: 0 }}>Paid so far in {month.slice(0, 4)}: <b>{money(s.ytd_paid)}</b></p>
+              <p>Keep about <b>{money(s.ytd_tax_set_aside)}</b> for taxes ({s.tax_rate}% of what you&apos;ve been paid).</p>
+              <p className="muted" style={{ marginBottom: 0, fontSize: "0.85rem" }}>
+                Change the percent on <a href="/settings/">Goal &amp; taxes</a>. Paid on a schedule? Set up a <a href="/rules/">payout rule</a>.
               </p>
             </section>
           </div>
@@ -157,7 +175,7 @@ export default function Dashboard() {
             ))}
           </ul>
           {logging && (
-            <div style={{ marginTop: 12 }}>
+            <div style={{ marginTop: 12 }} id="won-log">
               <h3>Log {logging.name}</h3>
               <SaleForm
                 key={logging.prospect_id}

@@ -39,6 +39,75 @@ test("Payday: the free monthly limit points to the plans", async ({ page, contex
   await expect(page.getByRole("link", { name: "See plans" })).toHaveAttribute("href", "/plan/");
 });
 
+const PAY = (o: object) => ({ sale_id: 7, payout_id: 70, customer: "Maria Lopez", deal_ref: "A-1042", sold_on: "2026-10-01",
+  label: "At signing", amount: 400, expected_on: "2026-10-09", status: "pending", paid_on: null, ...o });
+
+test("Payday: describe a payout rule in plain English and save it", async ({ page, context }) => {
+  await signIn(context);
+  const rule = { name: "", parts: [{ label: "At signing", kind: "percent", amount: 10, when: "signing", days: 0 },
+    { label: "At install", kind: "percent", amount: 10, when: "days_after", days: 30 }],
+    schedule: { every: "biweekly", anchor: "2026-12-04" }, clawback_days: 90 };
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "stripe", limits: {} }),
+    "GET /v1/payday/rules": () => ({ rules: [] }),
+    "POST /v1/payday/rules/parse": () => ({ rule, description: "", source: "reader" }),
+    "POST /v1/payday/rules": (c) => ({ id: 3, ...(c.body as object) }),
+  });
+  await page.goto(`${PAYDAY}/rules/`);
+  await page.getByPlaceholder(/10% at signing/).fill("10% at signing, 10% when installed 30 days later, paid every other Friday, 90 day clawback");
+  await page.getByRole("button", { name: "Fill in" }).click();
+  await expect(page.getByText(/Filled in below/)).toBeVisible();
+  await expect(page.locator(".rule-preview")).toContainText("10% at signing, then 10% 30 days after the sale, paid every other Friday. Clawback window: 90 days.");
+  await page.getByRole("button", { name: "Save rule" }).click();
+  await expect.poll(() => calls.find((c) => c.method === "POST" && c.path === "/v1/payday/rules")?.body).toMatchObject({
+    name: "My payout rule", clawback_days: 90, schedule: { every: "biweekly" },
+  });
+});
+
+test("Payday: the cash-flow timeline marks one payment paid", async ({ page, context }) => {
+  await signIn(context);
+  let paid = false;
+  const timeline = () => ({
+    cleared: { total: paid ? 400 : 0, days: 30, payments: paid ? [PAY({ status: "paid", paid_on: "2026-11-29" })] : [] },
+    landing: paid ? { total: 0, late_total: 0, next: null, groups: [] } : {
+      total: 800, late_total: 400,
+      next: { date: "2026-10-09", total: 400, late: true, payments: [PAY({})] },
+      groups: [{ date: "2026-10-09", total: 400, late: true, payments: [PAY({})] },
+        { date: "2026-12-04", total: 400, late: false, payments: [PAY({ payout_id: 71, label: "At install", expected_on: "2026-12-04" })] }],
+    },
+    at_risk: { total: 400, sales: [{ sale_id: 7, customer: "Maria Lopez", deal_ref: "A-1042", until: "2026-12-30", days_left: 31, paid_at_risk: 0, pending_at_risk: 800 }] },
+  });
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "stripe", limits: {} }),
+    "GET /v1/payday/summary": () => SUMMARY,
+    "GET /v1/payday/won": () => ({ count: 0, deals: [] }),
+    "GET /v1/payday/rules": () => ({ rules: [] }),
+    "GET /v1/payday/timeline": timeline,
+    "PUT /v1/payday/payouts/70": () => { paid = true; return { ok: true }; },
+  });
+  await page.goto(`${PAYDAY}/`);
+  await expect(page.locator(".cf-bucket.landing")).toContainText("late: was due Oct 9");
+  await expect(page.getByText(/is past its expected pay date/)).toBeVisible();
+  await page.getByRole("button", { name: "Got it" }).first().click();
+  await expect(page.getByText("Marked $400 from Maria Lopez (At signing) as paid.")).toBeVisible();
+  await expect(page.locator(".cf-bucket.cleared b")).toHaveText("$400");
+  expect(calls.find((c) => c.method === "PUT")!.body).toMatchObject({ status: "paid" });
+});
+
+test("Payday: the paycheck audit lists what's missing and downloads a CSV", async ({ page, context }) => {
+  await signIn(context);
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "stripe", limits: {} }),
+    "GET /v1/payday/audit": () => ({ start: "2026-11-16", end: "2026-11-29", expected: 650, received: 250, missing: 400, missing_count: 1,
+      rows: [PAY({ expected_on: "2026-11-20" }), PAY({ sale_id: 8, payout_id: 80, customer: "Dan Wu", deal_ref: "", label: "Flat", amount: 250, expected_on: "2026-11-21", status: "paid", paid_on: "2026-11-21" })] }),
+  });
+  await page.goto(`${PAYDAY}/audit/`);
+  await expect(page.locator(".audit-totals")).toContainText("$400.00");
+  await expect(page.locator(".audit-ask")).toContainText("#A-1042 Maria Lopez (At signing, sold Oct 1): $400.00, due Nov 20");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download CSV" }).click()]);
+  expect(download.suggestedFilename()).toMatch(/^paycheck-audit-.*\.csv$/);
+});
+
 test("Crew: a rep joins with a code and lands on the leaderboard", async ({ page, context }) => {
   const user = await signIn(context, { id: "rep-9", email: "marcus@example.com" });
   let joined = false;

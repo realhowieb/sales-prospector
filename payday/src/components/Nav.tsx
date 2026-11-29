@@ -9,6 +9,8 @@ import { useSession } from "./AuthGate";
 const LINKS = [
   { href: "/", label: "Dashboard" },
   { href: "/sales/", label: "Sales" },
+  { href: "/rules/", label: "Payout rules" },
+  { href: "/audit/", label: "Paycheck audit" },
   { href: "/settings/", label: "Goal & taxes" },
 ];
 
