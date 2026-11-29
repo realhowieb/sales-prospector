@@ -7,7 +7,7 @@ import { FREE_LIMITS, PLAN_NAME, PRICES } from "./planData";
 
 export { FREE_LIMITS, PLAN_NAME, PRICES };
 
-type Me = { plan: string; plan_source: "personal" | "team" | null };
+type Me = { plan: string; plan_source: "personal" | "team" | null; trial_days?: number };
 
 /**
  * HS Finest Sales Pro if the account's app_metadata says so (set by the Stripe webhook), or if the
@@ -28,5 +28,7 @@ export function usePlan() {
     return () => { live = false; };
   }, [uid, personal]);
   const team = !personal && server?.plan === "pro" && server.plan_source === "team";
-  return { pro: personal || team, team, status: meta.plan_status ?? (personal || team ? "active" : "free") };
+  // A free trial is offered only to someone who has never subscribed (the server decides).
+  const trialDays = !personal && !team ? server?.trial_days ?? 0 : 0;
+  return { pro: personal || team, team, trialDays, status: meta.plan_status ?? (personal || team ? "active" : "free") };
 }

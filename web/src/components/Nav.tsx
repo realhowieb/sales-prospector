@@ -13,6 +13,7 @@ const LINKS = [
   { href: "/pipeline/", label: "My Pipeline" },
   { href: "/route/", label: "Route" },
   { href: "/alerts/", label: "Lead email" },
+  { href: "/stats/", label: "My stats" },
 ];
 
 export default function Nav() {

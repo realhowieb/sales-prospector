@@ -29,6 +29,7 @@ FREE_LEADS = 10
 FREE_PIPELINE = 25
 PAYDAY_FREE_SALES = 15  # sales a free account can log per calendar month
 FREE_TEAM_REPS = 3      # reps a team can have without the team plan
+TRIAL_DAYS = 7          # first HS Finest Sales Pro subscription only
 PRO_STATUSES = {"active", "trialing", "past_due"}  # past_due keeps access while Stripe retries the card
 STRIPE = "https://api.stripe.com/v1"
 
@@ -95,6 +96,11 @@ def _with_query(url: str, key: str, value: str) -> str:
     return urlunsplit((u.scheme, u.netloc, u.path, urlencode(q), u.fragment))
 
 
+def trial_eligible(customer_id: str) -> bool:
+    """A free trial is for someone who has never paid: no Stripe customer on their account yet."""
+    return not customer_id
+
+
 def checkout_url(settings: Settings, user_id: str, email: str, interval: str, customer_id: str = "",
                  return_to: str = "") -> str:
     price = settings.stripe_price_yearly if interval == "year" else settings.stripe_price_monthly
@@ -109,6 +115,7 @@ def checkout_url(settings: Settings, user_id: str, email: str, interval: str, cu
         "subscription_data[metadata][user_id]": user_id,
         "allow_promotion_codes": "true",
         "success_url": _with_query(back, "upgraded", "1"),
+        **({"subscription_data[trial_period_days]": str(TRIAL_DAYS)} if trial_eligible(customer_id) else {}),
         "cancel_url": back,
     }
     if customer_id:

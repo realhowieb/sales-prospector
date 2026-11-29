@@ -14,6 +14,8 @@ const PUBLIC_PATHS = ["/login/", "/reset/", ...MARKETING_PATHS];
 export default function AuthGate({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
+  // No signal and the saved sign-in couldn't be refreshed: open the app anyway (saved routes work offline).
+  const [offline, setOffline] = useState(false);
   const pathname = usePathname() ?? "/";
   const router = useRouter();
   const matches = (p: string) => pathname.startsWith(p) || `${pathname}/` === p;
@@ -31,6 +33,10 @@ export default function AuthGate({ children }: { children: ReactNode }) {
       setReady(true);
     };
     const giveUp = () => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setOffline(true); // keep the saved sign-in; it refreshes when signal returns
+        return finish(null);
+      }
       // On /reset/ the page handles the link itself, so don't wipe what it may be setting up.
       if (!location.pathname.startsWith("/reset")) supabase.auth.signOut({ scope: "local" }).catch(() => {});
       finish(null);
@@ -60,17 +66,25 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   }, [router]);
 
   useEffect(() => {
-    if (!ready || session || isPublic) return;
+    if (!ready || session || isPublic || offline) return;
     if (pathname === "/") router.replace("/welcome/");
     else if (ssoEnabled) location.assign(accountsLoginUrl(location.href)); // sign in at accounts.hsfinest.com, come back here
     else router.replace("/login/");
-  }, [ready, session, isPublic, router, pathname]);
+  }, [ready, session, isPublic, offline, router, pathname]);
 
   // Marketing pages render straight away (and into the static HTML, so search engines see them).
   // Sign-in and reset still wait: a reset link has to be checked before the page knows who you are.
   if (isMarketing) return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
   if (!authConfigured) {
     return <div className="page"><div className="notice error">Sign-in isn&apos;t configured for this site yet.</div></div>;
+  }
+  if (ready && !session && offline) {
+    return (
+      <SessionContext.Provider value={null}>
+        <div className="notice info" style={{ margin: 0, borderRadius: 0 }}>You&apos;re offline. Saved routes still work; door visits sync when you&apos;re back online.</div>
+        {children}
+      </SessionContext.Provider>
+    );
   }
   if (!ready || (!session && !isPublic)) {
     const waiting = pathname.startsWith("/reset") ? "Checking your reset link…" : "Loading…";

@@ -47,8 +47,8 @@ class ScoringTests(unittest.TestCase):
 
     def test_score_counts_each_close_once(self):
         s = crew.score(["a", "b", "c"], PIPELINE, SALES, date(2026, 11, 16), TODAY)
-        self.assertEqual(s["a"], {"leads_added": 1, "leads_worked": 2, "closes": 2, "commission": 500.0})
-        self.assertEqual(s["b"], {"leads_added": 1, "leads_worked": 1, "closes": 1, "commission": 300.0})
+        self.assertEqual(s["a"], {"doors": 0, "leads_added": 1, "leads_worked": 2, "closes": 2, "commission": 500.0})
+        self.assertEqual(s["b"], {"doors": 0, "leads_added": 1, "leads_worked": 1, "closes": 1, "commission": 300.0})
         self.assertEqual(s["c"]["closes"], 0)
         self.assertNotIn("x", s)  # not on the team
 
@@ -86,6 +86,7 @@ class CrewRouteTests(unittest.TestCase):
             mock.patch.object(crew, "list_members", return_value=MEMBERS),
             mock.patch.object(crew, "team_activity", return_value=(PIPELINE, SALES)),
             mock.patch.object(crew, "team_plan", return_value=dict(crew.FREE_PLAN)),
+            mock.patch.object(main.visits, "list_visits", return_value=[]),
         ]
         for p in self.patches:
             p.start()
