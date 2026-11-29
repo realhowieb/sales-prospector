@@ -134,7 +134,7 @@ td.wrap .cell { min-width: 240px; max-width: 420px; }
 .stat.good b { color: var(--accent); }
 .stat.warn b { color: var(--warn); }
 .stat small { display: block; color: var(--muted); font-size: 0.78rem; margin-top: 2px; }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; margin: 14px 0; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; margin: 14px 0; align-items: start; }
 .goal-bar { height: 14px; background: var(--bar); border-radius: 7px; overflow: hidden; margin: 10px 0 6px; }
 .goal-bar span { display: block; height: 100%; background: var(--accent); border-radius: 7px; transition: width 0.4s; }
 .history { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; align-items: end; height: 140px; margin-top: 12px; }
@@ -266,3 +266,6 @@ button.small, .button.small { padding: 4px 10px; font-size: 0.82rem; }
   .scroll { overflow: visible !important; }
   table { font-size: 11px; }
 }
+
+.install-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; white-space: normal; }
+.install-row input { padding: 2px 6px; }

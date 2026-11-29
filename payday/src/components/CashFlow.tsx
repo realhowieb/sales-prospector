@@ -7,7 +7,11 @@ import { day, money, type Payment, type Timeline } from "@/lib/api";
  * The cash-flow timeline: Earned & cleared (paid lately), Landing next (by payday, late ones flagged),
  * At risk (sales still inside their clawback window).
  */
-export default function CashFlow({ t, onPaid }: { t: Timeline; onPaid: (p: Payment) => Promise<void> }) {
+const isInstall = (p: Payment) => /install/i.test(p.label);
+
+export default function CashFlow({ t, onPaid, onInstalled }: {
+  t: Timeline; onPaid: (p: Payment) => Promise<void>; onInstalled?: (p: Payment) => Promise<void>;
+}) {
   const [open, setOpen] = useState<"cleared" | "landing" | "risk" | null>("landing");
   const [busy, setBusy] = useState("");
   const next = t.landing.next;
@@ -52,6 +56,12 @@ export default function CashFlow({ t, onPaid }: { t: Timeline; onPaid: (p: Payme
                     <span>{p.customer || "Sale"} <span className="muted">· {p.label}{p.deal_ref && ` · #${p.deal_ref}`}</span></span>
                     <span className="actions">
                       <b>{money(p.amount)}</b>
+                      {onInstalled && p.payout_id && isInstall(p) && !g.late && (
+                        <button className="small ghost" disabled={busy === `${p.sale_id}-${p.payout_id}`} title="The job was installed today: date this payment from today"
+                          onClick={async () => { setBusy(`${p.sale_id}-${p.payout_id}`); try { await onInstalled(p); } finally { setBusy(""); } }}>
+                          Installed today
+                        </button>
+                      )}
                       <button className="small ghost" disabled={busy === `${p.sale_id}-${p.payout_id}`} onClick={() => paid(p)}>Got it</button>
                     </span>
                   </li>

@@ -20,6 +20,7 @@ export const blankSale = (): SaleInput => ({
   deal_ref: "",
   rule_id: null,
   clawback_days: null,
+  installed_on: null,
 });
 
 type Props = {

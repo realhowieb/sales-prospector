@@ -77,6 +77,7 @@ export type Sale = {
   rule_id?: number | null;
   clawback_days?: number | null;
   deal_ref?: string | null;
+  installed_on?: string | null;
 };
 
 export type SaleInput = Omit<Sale, "id" | "prospect_id"> & { prospect_id?: string | null };

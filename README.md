@@ -57,6 +57,9 @@ It's a rep's own record of what they're owed, kept apart from the company's numb
   flagged), and at risk (sales still inside a clawback window).
 - **Paycheck audit** (`/audit/`): for a pay period, what should have been paid against what was, as a CSV
   or a PDF (the browser's print to PDF).
+- **Install dates**: "Installed" on a sale (or "Installed today" on the timeline) records the real install
+  date; the install payment and the ones after it are re-dated from it. Needs
+  [`migrations/030_payday_installed.sql`](migrations/030_payday_installed.sql).
 Logic and tests: `api/payday_rules.py`, `tests/test_payday_rules.py`. Needs
 [`migrations/029_payday_payouts.sql`](migrations/029_payday_payouts.sql). Before it's run, Payday keeps
 working without rules.
