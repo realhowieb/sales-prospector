@@ -5,7 +5,7 @@ import "leaflet/dist/leaflet.css";
 
 export type MapPoint = { id: string; lat: number; lon: number; label: string; detail: string; heat: string };
 
-const HEAT_COLOR: Record<string, string> = { Hot: "#ef6a4f", Warm: "#e0a03a", Cool: "#5b8def" };
+const HEAT_COLOR: Record<string, string> = { Hot: "#ef6a4f", Warm: "#e0a03a", Cool: "#5b8def", Done: "#8a9490" }; // Done: a knocked stop on a saved route
 
 /**
  * OpenStreetMap with one dot per lead, colored by heat. Leaflet loads only in the browser.

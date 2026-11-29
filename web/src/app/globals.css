@@ -238,3 +238,19 @@ table.mini th, table.mini td { padding: 4px 12px 4px 0; text-align: left; }
   .stop-pick li { padding: 6px 0; border-bottom: 1px solid var(--line); }
   .route-list li .muted { display: block; margin-left: 0; }
 }
+
+/* Saved routes */
+.save-route { margin: 8px 0; }
+.save-route form { align-items: flex-end; }
+.route-stops { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.route-stops li { display: grid; grid-template-columns: 34px 1fr; gap: 10px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.route-stops li.done { opacity: 0.7; }
+.route-stops li.next { border-color: var(--accent); }
+.route-stops .num { width: 30px; height: 30px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 0.85rem; }
+.route-stops li.done .num { background: var(--ok); }
+.route-stops .visit { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.progress { height: 10px; background: var(--bar); border-radius: 5px; overflow: hidden; margin: 6px 0 12px; }
+.progress span { display: block; height: 100%; background: var(--ok); }
+.saved-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.saved-list li { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+@media (max-width: 720px) { .route-stops .visit button { min-height: 44px; flex: 1 1 40%; } .route-stops .visit button.undo { flex: 0 0 auto; } .route-stops .visit .tag { align-self: center; } }

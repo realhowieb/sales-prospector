@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import type { MapPoint } from "@/components/LeadMap";
-import { api, type PipelineEntry } from "@/lib/api";
+import { api, type PipelineEntry, type SavedRoute } from "@/lib/api";
 import {
   addressFromNote, googleMapsLinks, located, lookupAddress, miles, orderRoute, routeMiles, splitOutliers, takeRouteStops,
   type Located, type Stop,
@@ -27,6 +27,10 @@ export default function RoutePage() {
   const [far, setFar] = useState<Located[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [routeName, setRouteName] = useState("");
+  const [saved, setSaved] = useState<SavedRoute | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   useEffect(() => {
     const picked = new URLSearchParams(location.search).get("from") === "picked" ? takeRouteStops() : [];
@@ -73,6 +77,8 @@ export default function RoutePage() {
   async function build() {
     setError("");
     setRoute(null);
+    setSaved(null);
+    setSaveError("");
     const picks = (cands ?? []).filter((c) => chosen.has(c.id));
     const ready: Located[] = [];
     const lost: Candidate[] = [];
@@ -114,6 +120,27 @@ export default function RoutePage() {
       return;
     }
     setRoute(orderRoute(kept, useHere ? here : null));
+    if (!routeName) setRouteName(defaultRouteName(kept));
+  }
+
+  async function saveRoute() {
+    if (!route) return;
+    setSaving(true);
+    setSaveError("");
+    try {
+      setSaved(await api<SavedRoute>("/v1/routes", {
+        method: "POST",
+        body: {
+          name: routeName.trim() || defaultRouteName(route),
+          stops: route.map((s) => ({ id: s.id, name: s.name, address: s.address || "", lat: s.lat, lon: s.lon })),
+          start: useHere && here ? here : null,
+        },
+      }));
+    } catch (e) {
+      setSaveError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
   }
 
   const links = useMemo(() => (route ? googleMapsLinks(route, useHere ? here : null) : []), [route, here, useHere]);
@@ -136,8 +163,11 @@ export default function RoutePage() {
 
   return (
     <div className="page">
-      <h1>Knock route</h1>
-      <p className="lede">Pick the stops, and FirstKnock puts them in driving order. Open the whole route in Google Maps with one tap.</p>
+      <div className="row" style={{ alignItems: "baseline" }}>
+        <h1 style={{ flex: 1 }}>Knock route</h1>
+        <Link href="/routes/">Saved routes →</Link>
+      </div>
+      <p className="lede">Pick the stops, and FirstKnock puts them in driving order. Open the whole route in Google Maps with one tap, or save it to knock later.</p>
       {error && <div className="notice error">{error}</div>}
       {!cands.length && (
         <div className="notice info">
@@ -191,6 +221,22 @@ export default function RoutePage() {
             <div className="stat"><b>{route.length}</b><span>Stops</span></div>
             <div className="stat"><b>{routeMiles(route, useHere ? here : null).toFixed(1)}</b><span>Miles, straight line</span></div>
           </div>
+          <div className="panel save-route">
+            {saved ? (
+              <p style={{ margin: 0 }}>
+                ✅ Saved as <b>{saved.name}</b>. <Link href={`/routes/view/?id=${saved.id}`}>Open it</Link> to check off stops as you knock,
+                on this device or your phone.
+              </p>
+            ) : (
+              <form className="row" onSubmit={(e) => { e.preventDefault(); saveRoute(); }}>
+                <label style={{ flex: "1 1 240px" }}>Save this route as
+                  <input value={routeName} onChange={(e) => setRouteName(e.target.value)} maxLength={80} placeholder="e.g. Tuesday – Redwood City" />
+                </label>
+                <button disabled={saving}>{saving ? "Saving…" : "💾 Save route"}</button>
+              </form>
+            )}
+            {saveError && <div className="notice error">{saveError}{/Upgrade|upgrade/.test(saveError) && <> <Link href="/account/">See plans</Link></>}</div>}
+          </div>
           <div className="row route-links">
             {links.map((href, i) => (
               <a key={href} className="button" href={href} target="_blank" rel="noopener noreferrer">
@@ -237,4 +283,16 @@ function remember(e: PipelineEntry, address: string, at: { lat: number; lon: num
       outcome: e.outcome ?? "", address: address.slice(0, 300), lat: at.lat, lon: at.lon,
     },
   }).catch(() => {});
+}
+
+/** "Sat, Nov 29 · Redwood City": the day and the town most stops are in. */
+function defaultRouteName(stops: Stop[]): string {
+  const day = new Date().toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  const towns = new Map<string, number>();
+  for (const s of stops) {
+    const town = (s.address || "").split(",").slice(1).join(",").trim().replace(/\s+CA\b.*$/i, "");
+    if (town) towns.set(town, (towns.get(town) ?? 0) + 1);
+  }
+  const top = [...towns.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  return top ? `${day} · ${top}` : `${day} route`;
 }

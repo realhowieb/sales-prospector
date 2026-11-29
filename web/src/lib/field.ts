@@ -1,4 +1,6 @@
-/** Field tools: knock-route ordering, Google Maps links, address lookup and calendar export. */
+/** Field tools: knock-route ordering, Google Maps links, address lookup, door visits and calendar export. */
+
+import type { PipelineEntry } from "./api";
 
 export type Stop = { id: string; name: string; address?: string; lat?: number | null; lon?: number | null; note?: string };
 export type Located = Stop & { lat: number; lon: number };
@@ -211,3 +213,41 @@ export function takeRouteStops(): Stop[] {
 export const nameKey = (s: string) =>
   s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9 ]+/g, "")
     .replace(/\b(inc|llc|co|corp|ltd|the)\b/g, "").replace(/\s+/g, " ").trim();
+
+// ----------------------------------------------------------------------------
+// Door visits (My Pipeline and saved routes record them the same way)
+// ----------------------------------------------------------------------------
+export type Visit = { label: string; days: number | null; stage?: (s: string) => string };
+
+/** At-the-door results: what to record and when to come back. */
+export const VISITS: Visit[] = [
+  { label: "Not home", days: 2 },
+  { label: "Talked to owner", days: 3, stage: (s) => (s === "New lead" ? "Contacted" : s) },
+  { label: "Come back", days: 7, stage: (s) => (s === "New lead" ? "Contacted" : s) },
+  { label: "Not interested", days: null, stage: () => "Passed" },
+];
+
+/** YYYY-MM-DD in the rep's own time zone. */
+export const localDate = (offsetDays = 0) => {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return d.toLocaleDateString("en-CA");
+};
+
+/**
+ * The My Pipeline save for a door visit at a route stop. Updates the saved lead (keeping its note), or
+ * saves the stop as a new lead if it isn't in the pipeline yet.
+ */
+export function visitBody(stop: Stop, v: Visit, entry?: PipelineEntry): Record<string, unknown> {
+  const today = localDate();
+  const stage = entry?.stage ?? "New lead";
+  const earlier = entry ? entry.note ?? "" : stop.address || "";
+  const body: Record<string, unknown> = {
+    name: entry?.name || stop.name, category: entry?.category ?? "", stage: v.stage ? v.stage(stage) : stage,
+    note: `${today} · Visit: ${v.label}${earlier ? `\n${earlier}` : ""}`.slice(0, 4000),
+    next_follow_up: v.days === null ? null : localDate(v.days), outcome: v.label, last_contacted: today,
+  };
+  if (!entry?.address && stop.address) body.address = stop.address.slice(0, 300);
+  if (located(stop) && !(typeof entry?.lat === "number")) Object.assign(body, { lat: stop.lat, lon: stop.lon });
+  return body;
+}
