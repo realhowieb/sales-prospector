@@ -18,6 +18,12 @@ Website env vars: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `
 Sign-in is Supabase Auth; every `/v1` API route needs the user's access token. Docs at `/docs` on the API.
 Lead logic is shared with the Streamlit app: `trigger_leads.py`, `discover_core.py`, `prospecting_core.py`.
 
+**Saved knock routes** (`/routes/` on the website, `/v1/routes` on the API, `api/saved_routes.py`): a built
+route can be saved by name, reopened on any device, and worked stop by stop. Each check-off (Not home,
+Talked to owner, Come back, Not interested) is logged on the lead in My Pipeline, saving it there if it
+wasn't yet. Free accounts keep 3 saved routes; HS Finest Sales Pro, unlimited. Needs
+[`migrations/026_saved_routes.sql`](migrations/026_saved_routes.sql) (also at the end of `supabase_setup.sql`).
+
 ### HS Finest sign-in (accounts.hsfinest.com)
 
 The website can hand sign-in to the shared HS Finest account site in [`accounts/`](accounts/README.md)

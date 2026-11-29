@@ -3,19 +3,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { api, downloadCsv, parseCsv, toCsv, type Options, type PipelineEntry } from "@/lib/api";
-import { addressFromNote, buildIcs, downloadFile } from "@/lib/field";
+import { addressFromNote, buildIcs, downloadFile, localDate, VISITS } from "@/lib/field";
 
 const CALL_LIST = "Call list";
 const EXPORT_COLS = ["name", "category", "stage", "next_follow_up", "last_contacted", "call_attempts", "outcome",
   "address", "phone", "note", "prospect_id"];
 
-/** At-the-door results: what to record and when to come back. */
-const VISITS: { label: string; days: number | null; stage?: (s: string) => string }[] = [
-  { label: "Not home", days: 2 },
-  { label: "Talked to owner", days: 3, stage: (s) => (s === "New lead" ? "Contacted" : s) },
-  { label: "Come back", days: 7, stage: (s) => (s === "New lead" ? "Contacted" : s) },
-  { label: "Not interested", days: null, stage: () => "Passed" },
-];
 
 /** Where a saved lead came from, by its id. */
 function sourceOf(id: string): string {
@@ -28,12 +21,6 @@ function sourceOf(id: string): string {
   return "Other";
 }
 
-/** YYYY-MM-DD in the rep's own time zone. */
-const localDate = (offsetDays = 0) => {
-  const d = new Date();
-  d.setDate(d.getDate() + offsetDays);
-  return d.toLocaleDateString("en-CA");
-};
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
 

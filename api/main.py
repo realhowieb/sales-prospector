@@ -11,6 +11,7 @@ GET  /v1/leads/new-on-map             businesses newly added to OpenStreetMap
 GET  /v1/leads/permits                commercial build-out / move-in permits (Palo Alto so far)
 GET  /v1/discover                     businesses in an area by category, scored
 GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}
+GET/POST /v1/routes · GET/PUT/DELETE /v1/routes/{id} · POST /v1/routes/{id}/visit   saved knock routes
 GET/PUT /v1/digest · POST /v1/digest/test   lead email settings (daily or weekly) / send a test now
 Payday (payday.hsfinest.com, commission tracking):
 GET/POST /v1/payday/sales · PUT/DELETE /v1/payday/sales/{id}
@@ -45,6 +46,7 @@ import trades
 import trigger_leads
 from api import billing, digest
 from api import crew, payday
+from api import saved_routes as sroutes
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
 from api.cache import cached
@@ -421,6 +423,99 @@ def pipeline_delete(prospect_id: str, user: User = Depends(current_user),
                     settings: Settings = Depends(get_settings)) -> dict:
     pipe.delete_entry(settings, user, prospect_id)
     return {"deleted": prospect_id}
+
+
+class RouteStop(BaseModel):
+    id: str = Field(..., min_length=1, max_length=200)
+    name: str = Field("", max_length=200)
+    address: str = Field("", max_length=300)
+    lat: float
+    lon: float
+
+
+class RoutePoint(BaseModel):
+    lat: float
+    lon: float
+
+
+class SavedRouteBody(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    stops: list[RouteStop] = Field(..., min_length=1)
+    start: RoutePoint | None = None
+
+
+class SavedRouteEdit(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=80)
+    stops: list[RouteStop] | None = None
+    start: RoutePoint | None = None
+    clear_start: bool = False
+    reset_visits: bool = False
+
+
+class RouteVisit(BaseModel):
+    stop_id: str = Field(..., min_length=1, max_length=200)
+    outcome: str | None = Field(None, max_length=60)  # what happened at the door; null un-checks the stop
+
+
+@app.get("/v1/routes")
+def routes_list(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    rows = sroutes.list_routes(settings, user)
+    return {"count": len(rows), "routes": rows,
+            "limit": None if user.pro else sroutes.FREE_SAVED_ROUTES}
+
+
+@app.post("/v1/routes")
+def routes_create(body: SavedRouteBody, user: User = Depends(current_user),
+                  settings: Settings = Depends(get_settings)) -> dict:
+    if not user.pro and sroutes.count_routes(settings, user) >= sroutes.FREE_SAVED_ROUTES:
+        raise HTTPException(402, f"Free accounts can save {sroutes.FREE_SAVED_ROUTES} routes. Delete one, or upgrade to "
+                                 f"{billing.PLAN_NAME} for unlimited.")
+    stops = sroutes.clean_stops([s.model_dump() for s in body.stops])
+    return sroutes.create_route(settings, user, body.name.strip(), stops,
+                                sroutes.clean_start(body.start.model_dump() if body.start else None))
+
+
+@app.get("/v1/routes/{route_id}")
+def routes_get(route_id: int, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return sroutes.get_route(settings, user, route_id)
+
+
+@app.put("/v1/routes/{route_id}")
+def routes_edit(route_id: int, body: SavedRouteEdit, user: User = Depends(current_user),
+                settings: Settings = Depends(get_settings)) -> dict:
+    fields: dict = {}
+    if body.name is not None:
+        fields["name"] = body.name.strip()
+    if body.stops is not None:
+        fields["stops"] = sroutes.clean_stops([s.model_dump() for s in body.stops])
+        if not body.reset_visits:  # keep check-offs for stops still on the route
+            ids = {s["id"] for s in fields["stops"]}
+            fields["visits"] = {k: v for k, v in (sroutes.get_route(settings, user, route_id).get("visits") or {}).items()
+                                if k in ids}
+    if body.start is not None:
+        fields["start"] = sroutes.clean_start(body.start.model_dump())
+    elif body.clear_start:
+        fields["start"] = None
+    if body.reset_visits:
+        fields["visits"] = {}
+    if not fields:
+        return sroutes.get_route(settings, user, route_id)
+    return sroutes.update_route(settings, user, route_id, fields)
+
+
+@app.post("/v1/routes/{route_id}/visit")
+def routes_visit(route_id: int, body: RouteVisit, user: User = Depends(current_user),
+                 settings: Settings = Depends(get_settings)) -> dict:
+    route = sroutes.get_route(settings, user, route_id)
+    ids = {s.get("id") for s in route.get("stops") or []}
+    visits = sroutes.mark_visit(route.get("visits") or {}, ids, body.stop_id, body.outcome)
+    return sroutes.update_route(settings, user, route_id, {"visits": visits})
+
+
+@app.delete("/v1/routes/{route_id}")
+def routes_delete(route_id: int, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    sroutes.delete_route(settings, user, route_id)
+    return {"deleted": route_id}
 
 
 class DigestSettings(BaseModel):

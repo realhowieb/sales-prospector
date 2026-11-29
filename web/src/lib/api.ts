@@ -131,3 +131,11 @@ export function downloadCsv(filename: string, csv: string) {
   a.click();
   URL.revokeObjectURL(url);
 }
+
+// ---- Saved knock routes ----------------------------------------------------
+export type RouteStop = { id: string; name: string; address: string; lat: number; lon: number };
+export type SavedRoute = {
+  id: number; name: string; stops: RouteStop[]; start: { lat: number; lon: number } | null;
+  visits: Record<string, { outcome: string; at: string }>; created_at?: string; updated_at?: string;
+};
+export type SavedRouteSummary = { id: number; name: string; stops: number; visited: number; updated_at: string };
