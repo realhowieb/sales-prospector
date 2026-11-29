@@ -254,3 +254,31 @@ table.mini th, table.mini td { padding: 4px 12px 4px 0; text-align: left; }
 .saved-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .saved-list li { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 @media (max-width: 720px) { .route-stops .visit button { min-height: 44px; flex: 1 1 40%; } .route-stops .visit button.undo { flex: 0 0 auto; } .route-stops .visit .tag { align-self: center; } }
+/* Lead tables on phones: one card per lead instead of a wide table. */
+@media (max-width: 720px) {
+  .table-tools { gap: 8px; }
+  .table-tools .spacer { display: none; }
+  .table-tools > button, .table-tools > .button { flex: 1 1 calc(50% - 8px); min-height: 44px; text-align: center; }
+  .scroll:has(> .lead-table) { overflow: visible; }
+  .lead-table, .lead-table tbody, .lead-table tr, .lead-table td { display: block; width: 100%; }
+  .lead-table thead { display: none; }
+  .lead-table tr { position: relative; margin: 10px; width: auto; padding: 12px 12px 10px 48px; border: 1px solid var(--line);
+    border-radius: var(--radius); background: var(--panel); }
+  .lead-table tr.picked { border-color: var(--accent); }
+  .lead-table tr.picked td { background: transparent; }
+  .lead-table td { border: 0; padding: 3px 0; }
+  .lead-table td .cell { min-width: 0 !important; max-width: none !important; }
+  .lead-table td[data-label]::before { content: attr(data-label); display: block; font-size: 0.68rem; font-weight: 600;
+    letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+  .lead-table td:has(> .cell:empty) { display: none; }
+  /* The checkbox sits in the card's corner, big enough to tap. */
+  .lead-table td.check { position: absolute; left: 12px; top: 14px; width: auto; padding: 0; }
+  .lead-table td.check input { width: 22px; height: 22px; }
+  /* Business name first and larger, without a label. */
+  .lead-table td.name::before { display: none; }
+  .lead-table td.name { font-size: 1.05rem; }
+  .lead-table td.more { padding-top: 6px; }
+  .lead-table td.more button { min-height: 40px; width: 100%; }
+  .lead-table tr.details-row { padding-left: 12px; margin-top: -6px; }
+  .lead-table tr.details-row td:first-child { display: none; }
+}

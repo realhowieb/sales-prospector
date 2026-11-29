@@ -399,7 +399,8 @@ def pipeline_list(trade: str = trades.DEFAULT_TRADE, user: User = Depends(curren
     return {"count": len(rows), "entries": rows}
 
 
-@app.put("/v1/pipeline/{prospect_id}")
+# `:path` because Discover leads have OpenStreetMap ids with a slash ("node/123").
+@app.put("/v1/pipeline/{prospect_id:path}")
 def pipeline_put(prospect_id: str, entry: PipelineEntry, user: User = Depends(current_user),
                  settings: Settings = Depends(get_settings)) -> dict:
     if not prospect_id or len(prospect_id) > 200:
@@ -417,7 +418,7 @@ def pipeline_put(prospect_id: str, entry: PipelineEntry, user: User = Depends(cu
     return pipe.upsert_entry(settings, user, prospect_id, data)
 
 
-@app.delete("/v1/pipeline/{prospect_id}")
+@app.delete("/v1/pipeline/{prospect_id:path}")
 def pipeline_delete(prospect_id: str, user: User = Depends(current_user),
                     settings: Settings = Depends(get_settings)) -> dict:
     pipe.delete_entry(settings, user, prospect_id)
