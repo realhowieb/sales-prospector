@@ -116,6 +116,28 @@ class VisitRouteTests(unittest.TestCase):
             self.client.put("/v1/pipeline/abc-1", json={"name": "KY", "note": "called"})
         log.assert_not_called()
 
+    def test_stats_use_the_reps_own_date(self):
+        from datetime import timedelta
+        server = date.today()
+        self.assertEqual(main.local_today(server + timedelta(days=1)), server + timedelta(days=1))  # rep ahead of UTC
+        self.assertEqual(main.local_today(server - timedelta(days=1)), server - timedelta(days=1))  # 4 PM+ Pacific
+        self.assertEqual(main.local_today(server + timedelta(days=9)), server)                      # nonsense: ignored
+        self.assertEqual(main.local_today(None), server)
+        yesterday = (server - timedelta(days=1)).isoformat()
+        with mock.patch.object(visits, "list_visits", return_value=[{"outcome": "Not home", "local_date": yesterday}]), \
+                mock.patch.object(main.pipe, "list_entries", return_value=[]):
+            r = self.client.get("/v1/stats", params={"days": 7, "today": yesterday})
+        self.assertEqual(r.json()["today"]["doors"], 1)
+
+    def test_free_rep_at_the_limit_still_gets_the_knock(self):
+        main.app.dependency_overrides[current_user] = lambda: User("a", "a@x.com")
+        with mock.patch.object(main.pipe, "has_entry", return_value=False), \
+                mock.patch.object(main.pipe, "count_entries", return_value=25), \
+                mock.patch.object(visits, "log_visit", return_value=True) as log:
+            r = self.client.put("/v1/pipeline/node%2F9", json={"name": "X", "visit": "Not home", "visit_id": "v-9"})
+        self.assertEqual(r.status_code, 402)
+        log.assert_called_once()
+
     def test_stats_route(self):
         with mock.patch.object(visits, "list_visits", return_value=KNOCKS[:4]), \
                 mock.patch.object(main.pipe, "list_entries", return_value=[{"stage": "Won", "won_at": date.today().isoformat()}]):

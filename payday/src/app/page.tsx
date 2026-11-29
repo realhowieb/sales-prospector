@@ -24,7 +24,7 @@ export default function Dashboard() {
     try {
       setError("");
       const [s, w] = await Promise.all([
-        api<Summary>("/v1/payday/summary", { query: { month } }),
+        api<Summary>("/v1/payday/summary", { query: { month, today: today() } }),
         api<{ deals: WonDeal[] }>("/v1/payday/won").catch(() => ({ deals: [] })),
       ]);
       setSummary(s);

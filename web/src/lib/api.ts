@@ -19,7 +19,7 @@ export class ApiError extends Error {
 
 type Query = Record<string, string | number | boolean | undefined>;
 
-export async function api<T>(path: string, opts: { method?: string; query?: Query; body?: unknown } = {}): Promise<T> {
+export async function api<T>(path: string, opts: { method?: string; query?: Query; body?: unknown; retried?: boolean } = {}): Promise<T> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   const qs = new URLSearchParams();
@@ -38,6 +38,12 @@ export async function api<T>(path: string, opts: { method?: string; query?: Quer
     });
   } catch {
     throw new ApiError(0, "Couldn't reach the FirstKnock server. Check your connection and try again.");
+  }
+  if (res.status === 401 && !opts.retried) {
+    // The saved sign-in expired just before this request: renew it once and try again, instead of
+    // showing "Your session expired" while a fresh sign-in is a moment away.
+    const { data: fresh } = await supabase.auth.refreshSession();
+    if (fresh.session) return api<T>(path, { ...opts, retried: true });
   }
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;

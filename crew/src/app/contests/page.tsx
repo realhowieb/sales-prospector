@@ -18,7 +18,7 @@ export default function Contests() {
   const load = useCallback(async () => {
     if (!onTeam) return;
     try {
-      setContests((await api<{ contests: Contest[] }>("/v1/crew/contests")).contests);
+      setContests((await api<{ contests: Contest[] }>("/v1/crew/contests", { query: { today: today() } })).contests);
     } catch (e) {
       setErr((e as Error).message);
     }

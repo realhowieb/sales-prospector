@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import Onboard from "@/components/Onboard";
-import { api, day, fmt, FIRSTKNOCK_URL, medal, METRIC_LABEL, PAYDAY_URL, PERIOD_LABEL, type Board, type Contest, type Metric, type Period } from "@/lib/api";
+import { api, day, fmt, FIRSTKNOCK_URL, medal, METRIC_LABEL, PAYDAY_URL, PERIOD_LABEL, today, type Board, type Contest, type Metric, type Period } from "@/lib/api";
 import { useCrew } from "@/lib/useCrew";
 
 export default function Leaderboard() {
@@ -19,14 +19,14 @@ export default function Leaderboard() {
     if (!onTeam) return;
     try {
       setErr("");
-      setBoard(await api<Board>("/v1/crew/leaderboard", { query: { period, metric } }));
+      setBoard(await api<Board>("/v1/crew/leaderboard", { query: { period, metric, today: today() } }));
     } catch (e) {
       setErr((e as Error).message);
     }
   }, [onTeam, period, metric]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    if (onTeam) api<{ contests: Contest[] }>("/v1/crew/contests").then((r) => setContests(r.contests.filter((c) => c.status === "live"))).catch(() => {});
+    if (onTeam) api<{ contests: Contest[] }>("/v1/crew/contests", { query: { today: today() } }).then((r) => setContests(r.contests.filter((c) => c.status === "live"))).catch(() => {});
   }, [onTeam]);
 
   if (error) return <div className="page"><div className="notice error">{error}</div></div>;

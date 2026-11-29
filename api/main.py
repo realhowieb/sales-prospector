@@ -273,6 +273,20 @@ def _throttle(key: str, seconds: float) -> None:
 # --------------------------------------------------------------------------- #
 # Routes
 # --------------------------------------------------------------------------- #
+def local_today(today: date | None) -> date:
+    """The rep's own date (the website sends it). The server runs on UTC, which is already tomorrow from
+    4 PM Pacific, so "today" and "this week" would roll over early. Trust it within a day of the server's."""
+    server = date.today()
+    return today if today and abs((today - server).days) <= 1 else server
+
+
+def visit_day(d: date | None) -> date:
+    """The day a door was knocked, in the rep's time zone. A visit made offline can sync days later, so
+    accept anything from the last 30 days up to tomorrow (time zones); otherwise use today."""
+    server = date.today()
+    return d if d and server - timedelta(days=30) <= d <= server + timedelta(days=1) else server
+
+
 @app.get("/healthz")
 def healthz() -> dict:
     return {"ok": True, "version": VERSION}
@@ -453,6 +467,9 @@ def pipeline_put(prospect_id: str, entry: PipelineEntry, user: User = Depends(cu
         raise HTTPException(422, "Bad prospect id.")
     if not user.pro and not pipe.has_entry(settings, user, prospect_id) \
             and pipe.count_entries(settings, user) >= billing.FREE_PIPELINE:
+        if entry.visit:  # the door was still knocked: count it, even though the lead can't be saved
+            visits.log_visit(settings, user, prospect_id, entry.visit, visit_day(entry.visit_date), entry.visit_source,
+                             entry.visit_id)
         raise HTTPException(402, f"Free accounts can save {billing.FREE_PIPELINE} leads. Upgrade to HS Finest Sales Pro for unlimited.")
     data = entry.model_dump()
     data["next_follow_up"] = entry.next_follow_up.isoformat() if entry.next_follow_up else None
@@ -465,15 +482,15 @@ def pipeline_put(prospect_id: str, entry: PipelineEntry, user: User = Depends(cu
         data.pop(key, None)
     saved = pipe.upsert_entry(settings, user, prospect_id, data)
     if entry.visit:
-        visits.log_visit(settings, user, prospect_id, entry.visit, entry.visit_date or date.today(), entry.visit_source,
+        visits.log_visit(settings, user, prospect_id, entry.visit, visit_day(entry.visit_date), entry.visit_source,
                          entry.visit_id)
     return saved
 
 
 @app.get("/v1/stats")
-def rep_stats(days: int = Query(28, ge=7, le=90), user: User = Depends(current_user),
+def rep_stats(days: int = Query(28, ge=7, le=90), today: date | None = None, user: User = Depends(current_user),
               settings: Settings = Depends(get_settings)) -> dict:
-    today = date.today()
+    today = local_today(today)
     start = today - timedelta(days=days - 1)
     wins = [e for e in pipe.list_entries(settings, user) if e.get("stage") == "Won" and e.get("won_at")]
     return visits.stats(visits.list_visits(settings, [user.id], start), wins, today, days)
@@ -683,10 +700,10 @@ def payday_delete(sale_id: int, user: User = Depends(current_user),
 
 
 @app.get("/v1/payday/summary")
-def payday_summary(month: str = "", user: User = Depends(current_user),
+def payday_summary(month: str = "", today: date | None = None, user: User = Depends(current_user),
                    settings: Settings = Depends(get_settings)) -> dict:
     return payday.summarize(payday.list_sales(settings, user), payday.get_settings_row(settings, user),
-                            date.today(), month or None)
+                            local_today(today), month or None)
 
 
 @app.get("/v1/payday/settings")
@@ -874,13 +891,13 @@ def crew_member_remove(member_id: str, user: User = Depends(current_user),
 
 
 @app.get("/v1/crew/leaderboard")
-def crew_leaderboard(period: str = "week", metric: str = "closes", user: User = Depends(current_user),
-                     settings: Settings = Depends(get_settings)) -> dict:
+def crew_leaderboard(period: str = "week", metric: str = "closes", today: date | None = None,
+                     user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
     me = _crew_member(settings, user)
     manager = me["role"] == "manager"
     if metric not in crew.METRICS or (metric in crew.MANAGER_ONLY_METRICS and not manager):
         metric = "closes"
-    start, end = crew.period_range(period, date.today())
+    start, end = crew.period_range(period, local_today(today))
     members = crew.list_members(settings, me["team_id"])
     ids = [m["user_id"] for m in members]
     pipeline_rows, sales = crew.team_activity(settings, ids, start)
@@ -890,11 +907,12 @@ def crew_leaderboard(period: str = "week", metric: str = "closes", user: User = 
 
 
 @app.get("/v1/crew/contests")
-def crew_contests(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+def crew_contests(today: date | None = None, user: User = Depends(current_user),
+                  settings: Settings = Depends(get_settings)) -> dict:
     me = _crew_member(settings, user)
     manager = me["role"] == "manager"
     contests = crew.list_contests(settings, me["team_id"])
-    today = date.today()
+    today = local_today(today)
     live = [c for c in contests if crew._d(c["ends_on"]) >= today - timedelta(days=30)]
     if live:
         members = crew.list_members(settings, me["team_id"])

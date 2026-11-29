@@ -18,7 +18,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, opts: { method?: string; query?: Record<string, string>; body?: unknown } = {}): Promise<T> {
+export async function api<T>(path: string, opts: { method?: string; query?: Record<string, string>; body?: unknown; retried?: boolean } = {}): Promise<T> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   const qs = new URLSearchParams(Object.entries(opts.query ?? {}).filter(([, v]) => v !== ""));
@@ -34,6 +34,12 @@ export async function api<T>(path: string, opts: { method?: string; query?: Reco
     });
   } catch {
     throw new ApiError(0, "Couldn't reach the Payday server. Check your connection and try again.");
+  }
+  if (res.status === 401 && !opts.retried) {
+    // The saved sign-in expired just before this request: renew it once and try again, instead of
+    // showing "Your session expired" while a fresh sign-in is a moment away.
+    const { data: fresh } = await supabase.auth.refreshSession();
+    if (fresh.session) return api<T>(path, { ...opts, retried: true });
   }
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
