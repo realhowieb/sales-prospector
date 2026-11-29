@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { MapPoint } from "@/components/LeadMap";
 import { api, type PipelineEntry, type SavedRoute } from "@/lib/api";
 import { googleMapsLinks, miles, orderRoute, routeMiles, visitBody, VISITS, type Visit } from "@/lib/field";
+import { flushOutbox, isOffline, leadsCopy, outbox, queueVisit, routeCopy, saveLeadsCopy, saveRouteCopy } from "@/lib/offline";
 
 const LeadMap = dynamic(() => import("@/components/LeadMap"), { ssr: false, loading: () => <p className="muted">Loading map…</p> });
 
@@ -19,15 +20,36 @@ export default function SavedRouteView() {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [savedCopy, setSavedCopy] = useState(false); // showing the copy kept on this phone (no signal)
+  const [waiting, setWaiting] = useState(0); // door visits queued while offline
+
+  // Keep a copy of the route on the phone every time it changes, so it opens without signal.
+  const show = (r: SavedRoute) => { saveRouteCopy(r); setRoute(r); };
 
   useEffect(() => {
     const rid = new URLSearchParams(location.search).get("id");
     setId(rid);
     if (!rid) return setError("No route picked.");
-    api<SavedRoute>(`/v1/routes/${encodeURIComponent(rid)}`).then(setRoute).catch((e) => setError((e as Error).message));
-    api<{ entries: PipelineEntry[] }>("/v1/pipeline")
-      .then((r) => setLeads(new Map(r.entries.map((e) => [e.prospect_id, e]))))
-      .catch(() => {});
+    const load = async () => {
+      await flushOutbox().catch(() => 0); // anything queued last time goes first, so the route comes back up to date
+      setWaiting(outbox().filter((q) => q.routeId === rid).length);
+      try {
+        show(await api<SavedRoute>(`/v1/routes/${encodeURIComponent(rid)}`));
+        setSavedCopy(false);
+      } catch (e) {
+        const copy = routeCopy(rid);
+        if (isOffline(e) && copy) { setRoute(withQueued(copy, rid)); setSavedCopy(true); }
+        else setError((e as Error).message);
+      }
+      api<{ entries: PipelineEntry[] }>("/v1/pipeline")
+        .then((r) => { saveLeadsCopy(r.entries); setLeads(new Map(r.entries.map((e) => [e.prospect_id, e]))); })
+        .catch(() => setLeads(new Map(leadsCopy().map((e) => [e.prospect_id, e]))));
+    };
+    load();
+    const back = () => load();
+    window.addEventListener("online", back);
+    window.addEventListener("fk-outbox-sent", back);
+    return () => { window.removeEventListener("online", back); window.removeEventListener("fk-outbox-sent", back); };
   }, []);
 
   const left = useMemo(() => (route ? route.stops.filter((s) => !route.visits[s.id]) : []), [route]);
@@ -50,7 +72,7 @@ export default function SavedRouteView() {
     setBusy(label);
     setError("");
     try {
-      setRoute(await api<SavedRoute>(`/v1/routes/${id}`, { method: "PUT", body }));
+      show(await api<SavedRoute>(`/v1/routes/${id}`, { method: "PUT", body }));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -63,13 +85,22 @@ export default function SavedRouteView() {
     const stop = route.stops.find((s) => s.id === stopId)!;
     setBusy(stopId);
     setError("");
+    const entry = leads.get(stopId);
+    const lead = visitBody(stop, v, entry);
     try {
-      const entry = leads.get(stopId);
-      const saved = await api<PipelineEntry>(`/v1/pipeline/${encodeURIComponent(stopId)}`, { method: "PUT", body: visitBody(stop, v, entry) });
+      const saved = await api<PipelineEntry>(`/v1/pipeline/${encodeURIComponent(stopId)}`, { method: "PUT", body: lead });
       setLeads((m) => new Map(m).set(stopId, { ...(entry ?? {}), ...saved } as PipelineEntry));
-      setRoute(await api<SavedRoute>(`/v1/routes/${id}/visit`, { method: "POST", body: { stop_id: stopId, outcome: v.label } }));
+      show(await api<SavedRoute>(`/v1/routes/${id}/visit`, { method: "POST", body: { stop_id: stopId, outcome: v.label } }));
     } catch (e) {
-      setError((e as Error).message);
+      if (isOffline(e) && id) {
+        // No signal: keep the visit on the phone and tick the stop now; it's sent when signal returns.
+        // The knock id inside `lead` means a visit that half-went-through still counts once.
+        queueVisit({ routeId: id, stopId, outcome: v.label, lead });
+        const ticked = { ...route, visits: { ...route.visits, [stopId]: { outcome: v.label, at: new Date().toISOString() } } };
+        saveRouteCopy(ticked);
+        setRoute(ticked);
+        setWaiting((n) => n + 1);
+      } else setError((e as Error).message);
     } finally {
       setBusy("");
     }
@@ -78,7 +109,7 @@ export default function SavedRouteView() {
   const undo = async (stopId: string) => {
     setBusy(stopId);
     try {
-      setRoute(await api<SavedRoute>(`/v1/routes/${id}/visit`, { method: "POST", body: { stop_id: stopId, outcome: null } }));
+      show(await api<SavedRoute>(`/v1/routes/${id}/visit`, { method: "POST", body: { stop_id: stopId, outcome: null } }));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -121,6 +152,8 @@ export default function SavedRouteView() {
         </div>
       )}
       {error && <div className="notice error">{error}</div>}
+      {savedCopy && <div className="notice info">📴 No signal: showing the copy saved on this phone. You can keep checking off stops.</div>}
+      {waiting > 0 && <div className="notice info">⏳ {waiting} door visit{waiting === 1 ? "" : "s"} saved on this phone, sending when you&apos;re back online.</div>}
 
       <div className="stats">
         <div className="stat"><b>{done} / {route.stops.length}</b><span>Stops knocked</span></div>
@@ -185,4 +218,11 @@ export default function SavedRouteView() {
       </div>
     </div>
   );
+}
+
+/** The saved copy, with visits still waiting in the outbox ticked (they happened; they just haven't been sent). */
+function withQueued(route: SavedRoute, routeId: string): SavedRoute {
+  const visits = { ...route.visits };
+  for (const q of outbox()) if (q.routeId === routeId) visits[q.stopId] = { outcome: q.outcome, at: q.queuedAt };
+  return { ...route, visits };
 }
