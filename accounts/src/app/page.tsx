@@ -5,8 +5,8 @@ import { authConfigured } from "@/lib/supabase";
 import { go, loginUrl, nextFromLocation } from "@/lib/next";
 import { useSession } from "@/lib/useSession";
 
-// Stock Scanner joins once it signs in through accounts.hsfinest.com too.
 const APPS = [
+  { name: "Stock Scanner", href: "https://app.hsfinest.com/today", note: "Scan the market" },
   { name: "FirstKnock", href: "https://firstknock.hsfinest.com", note: "Find new customers" },
   { name: "TollGuard", href: "/tollguard/", note: "Connect TollGuard" },
 ];
