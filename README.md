@@ -24,6 +24,27 @@ The website can hand sign-in to the shared HS Finest account site in [`accounts/
 (same Supabase project). Set `NEXT_PUBLIC_ACCOUNTS_URL` and `NEXT_PUBLIC_COOKIE_DOMAIN` on the
 website to turn it on; leave them unset for FirstKnock's own sign-in pages. The API is unchanged.
 
+## Payday (payday.hsfinest.com): commission tracker
+
+*Payday by HS Finest* tracks a door-to-door rep's commissions from close to check: every sale, what's
+still owed (and late), a monthly goal with "closes to go", a run-rate forecast, clawbacks, and how much
+to set aside for taxes. Leads marked **Won** in FirstKnock's pipeline show up in Payday to log.
+
+| Part | Folder | Render | Address |
+|---|---|---|---|
+| API | `api/payday.py`, routes `/v1/payday/*` in `api/main.py` | the FirstKnock API above | api.firstknock.hsfinest.com |
+| Website (Next.js, static export) | `payday/` | static site · root `payday` · build `npm ci && npm run build` · publish `out` | payday.hsfinest.com |
+
+Setup:
+1. Supabase SQL Editor: run [`migrations/022_payday_commissions.sql`](migrations/022_payday_commissions.sql)
+   (also at the end of `supabase_setup.sql`).
+2. FirstKnock API on Render: add `https://payday.hsfinest.com` to `WEB_ORIGINS`.
+3. New Render static site from this repo as in the table, with the env vars in
+   [`payday/.env.example`](payday/.env.example) (same Supabase values as FirstKnock's website, plus
+   `NEXT_PUBLIC_ACCOUNTS_URL` and `NEXT_PUBLIC_COOKIE_DOMAIN=.hsfinest.com`, which Payday requires: it
+   signs in only through accounts.hsfinest.com). Custom domain `payday.hsfinest.com`.
+4. Redeploy accounts.hsfinest.com so its app list shows Payday.
+
 Three audiences share one workspace, chosen from the sidebar:
 
 - **🧭 Sales rep — find customers:** discover new business customers by area + category from
