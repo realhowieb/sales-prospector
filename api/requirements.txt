@@ -5,3 +5,4 @@ fastapi==0.115.6
 uvicorn[standard]==0.32.1
 requests>=2.31
 httpx==0.28.1  # TestClient
+sentry-sdk==2.19.2  # error alerts; on only when SENTRY_DSN is set

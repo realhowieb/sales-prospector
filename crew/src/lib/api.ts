@@ -4,6 +4,15 @@ export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:800
 export const FIRSTKNOCK_URL = (process.env.NEXT_PUBLIC_FIRSTKNOCK_URL ?? "https://firstknock.hsfinest.com").replace(/\/$/, "");
 export const PAYDAY_URL = (process.env.NEXT_PUBLIC_PAYDAY_URL ?? "https://payday.hsfinest.com").replace(/\/$/, "");
 
+/** Turn the server's generic replies ("Not Found", "Internal Server Error") into something a rep can act on. */
+export function friendlyError(status: number, detail: string): string {
+  if (!/^(not found|method not allowed|internal server error|bad gateway|service unavailable|request failed \(\d+\))$/i.test(detail.trim())) return detail;
+  if (status === 404 || status === 405) return `That didn't go through: the server didn't recognise the request (${status}). Reload the page and try again; if it keeps happening, let us know.`;
+  if (status === 429) return "Too many tries in a row. Wait a minute and try again.";
+  if (status >= 500) return `Something went wrong on our side (${status}). Try again in a minute.`;
+  return detail;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -34,7 +43,7 @@ export async function api<T>(path: string, opts: { method?: string; query?: Reco
       if (typeof j.detail === "string") detail = j.detail;
       else if (Array.isArray(j.detail)) detail = j.detail.map((d: { msg: string }) => d.msg).join("; ");
     } catch {}
-    throw new ApiError(res.status, detail);
+    throw new ApiError(res.status, friendlyError(res.status, detail));
   }
   return res.json() as Promise<T>;
 }
