@@ -29,7 +29,7 @@ class Settings:
 
 
 def load_settings() -> Settings:
-    origins = os.environ.get("WEB_ORIGINS", "https://firstknock.hsfinest.com,https://payday.hsfinest.com,https://crew.hsfinest.com,http://localhost:3000")
+    origins = os.environ.get("WEB_ORIGINS", "https://firstknock.hsfinest.com,https://payday.hsfinest.com,https://crew.hsfinest.com,https://accounts.hsfinest.com,http://localhost:3000")
     return Settings(
         supabase_url=os.environ.get("SUPABASE_URL", "").rstrip("/"),
         supabase_anon_key=os.environ.get("SUPABASE_ANON_KEY", ""),

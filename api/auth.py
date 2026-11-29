@@ -18,6 +18,7 @@ class User:
     pro: bool = False
     customer_id: str = ""
     plan_source: str = ""  # "personal" (pays for Sales Pro), "team" (on a paid Crew team), or ""
+    subscription_id: str = ""  # their own Stripe subscription, if any (to cancel it when they delete the account)
 
 
 def get_settings() -> Settings:
@@ -45,4 +46,5 @@ def current_user(authorization: str = Header(default=""), settings: Settings = D
     team = not personal and cached(("teampro", data["id"]), 60, lambda: billing.team_pro_for_user(settings, data["id"]))
     return User(id=data["id"], email=(data.get("email") or "").strip().lower(),
                 pro=personal or team, customer_id=meta.get("stripe_customer_id") or "",
-                plan_source="personal" if personal else "team" if team else "")
+                plan_source="personal" if personal else "team" if team else "",
+                subscription_id=meta.get("stripe_subscription_id") or "")

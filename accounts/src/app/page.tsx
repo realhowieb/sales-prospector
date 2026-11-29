@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { authConfigured, supabase } from "@/lib/supabase";
 import { go, loginUrl, nextFromLocation } from "@/lib/next";
 import { useSession } from "@/lib/useSession";
+import YourData from "./YourData";
 
 type App = {
   key: "scanner" | "firstknock" | "payday" | "crew" | "tollguard";
@@ -181,6 +182,8 @@ export default function Home() {
         </div>
         {note && <div className={`notice ${note.kind}`} role="status">{note.text}</div>}
       </section>
+
+      <YourData />
     </div>
   );
 }

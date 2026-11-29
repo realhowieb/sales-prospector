@@ -3,6 +3,7 @@
 Endpoints (all /v1 routes need a Supabase sign-in, sent as `Authorization: Bearer <token>`):
 GET  /healthz
 GET  /v1/me
+GET  /v1/account/export · DELETE /v1/account   download all your data / delete your HS Finest account
 GET  /v1/options                      territories, metros, categories, sales profiles
 GET  /v1/leads/licenses               pending / new liquor licenses (CA ABC daily file)
 POST /v1/leads/licenses/contacts      same list with phone / email / website looked up
@@ -45,10 +46,11 @@ import permits
 import trades
 import trigger_leads
 from api import billing, digest
-from api import crew, payday
+from api import account, crew, limits, payday
 from api import saved_routes as sroutes
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
+from api import cache
 from api.cache import cached
 from api.settings import Settings, load_settings
 from prospecting_core import PRODUCT_PROFILES
@@ -264,6 +266,26 @@ def me(user: User = Depends(current_user)) -> dict:
             "plan_name": billing.PLAN_NAME if user.pro else "Free", "plan_source": user.plan_source or None,
             "limits": None if user.pro else {"leads": billing.FREE_LEADS, "pipeline": billing.FREE_PIPELINE,
                                              "payday_sales_per_month": billing.PAYDAY_FREE_SALES}}
+
+
+class DeleteAccount(BaseModel):
+    confirm: str = Field(..., description='Must be "DELETE"')
+
+
+@app.get("/v1/account/export")
+def account_export(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    limits.limit(f"export:{user.id}", 5, 3600, "You've downloaded your data a few times already. Try again in an hour.")
+    return account.export(settings, user)
+
+
+@app.delete("/v1/account")
+def account_delete(body: DeleteAccount, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    if body.confirm != "DELETE":
+        raise HTTPException(422, "Type DELETE to confirm.")
+    limits.limit(f"delete:{user.id}", 3, 3600)
+    result = account.delete(settings, user, user.subscription_id if user.plan_source == "personal" else "")
+    cache.clear()  # drop this person's cached sign-in and plan
+    return result
 
 
 @app.get("/v1/options")
@@ -753,6 +775,8 @@ def crew_delete(user: User = Depends(current_user), settings: Settings = Depends
 
 @app.post("/v1/crew/join")
 def crew_join(body: CrewJoin, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    # Join codes are 8 characters from 31; still, stop anyone trying codes one after another.
+    limits.limit(f"crew-join:{user.id}", 10, 600, "Too many join attempts. Check the code with your manager and try again in a few minutes.")
     team = crew.team_by_code(settings, crew.clean_code(body.code))
     if not team:
         raise HTTPException(404, "That join code doesn't match a team. Check it with your manager.")

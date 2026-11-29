@@ -51,6 +51,18 @@ Setup:
    signs in only through accounts.hsfinest.com). Custom domain `payday.hsfinest.com`.
 4. Redeploy accounts.hsfinest.com so its app list shows Payday.
 
+## Your data (download and delete)
+
+accounts.hsfinest.com has **Download your data** (`GET /v1/account/export`: everything from FirstKnock, Payday
+and Crew in one JSON file) and **Delete your account** (`DELETE /v1/account`, typed confirmation). Deleting
+cancels a personal HS Finest Sales Pro subscription first, so it's never charged again. It refuses while the
+person manages a team on the paid team plan, deletes a free team they manage, removes their rows from every
+table (`api/account.py`) and then the Supabase account. Stock Scanner and TollGuard keep their own data.
+The API needs `https://accounts.hsfinest.com` in `WEB_ORIGINS`.
+
+Rate limits (`api/limits.py`): Crew join codes (10 tries per 10 minutes), data downloads (5 an hour) and
+account deletion (3 an hour), per person.
+
 ## Plans (HS Finest Sales Pro and Sales Team)
 
 One plan covers the HS Finest sales apps (FirstKnock, Payday and Crew), on the shared HS Finest account.
