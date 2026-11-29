@@ -13,8 +13,8 @@ A static Next.js export, like FirstKnock's website.
 
 ## How each app signs in
 
-- **FirstKnock** and **Payday** (same Supabase project): the session is a cookie on `.hsfinest.com`
-  (`@supabase/ssr`), shared by accounts.hsfinest.com, firstknock.hsfinest.com and payday.hsfinest.com. Sign in on either,
+- **FirstKnock**, **Payday** and **Crew** (same Supabase project): the session is a cookie on `.hsfinest.com`
+  (`@supabase/ssr`), shared by accounts.hsfinest.com, firstknock.hsfinest.com, payday.hsfinest.com and crew.hsfinest.com. Sign in on either,
   you're signed in on both. People already signed in to FirstKnock are moved over automatically.
 - **TollGuard** (desktop app): OAuth 2.1 with PKCE and a loopback redirect
   (`http://127.0.0.1:53682/callback`). `tollguard.py --login`, or Settings in the dashboard.

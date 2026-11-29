@@ -16,6 +16,10 @@ Payday (payday.hsfinest.com, commission tracking):
 GET/POST /v1/payday/sales · PUT/DELETE /v1/payday/sales/{id}
 GET /v1/payday/summary?month=YYYY-MM · GET/PUT /v1/payday/settings
 GET /v1/payday/won                    FirstKnock leads marked Won that aren't logged yet
+Crew (crew.hsfinest.com, teams for sales managers):
+GET/POST/PUT/DELETE /v1/crew · POST /v1/crew/join · POST /v1/crew/leave · POST /v1/crew/code
+PUT/DELETE /v1/crew/members/{user_id} · GET /v1/crew/leaderboard?period=today|week|month&metric=…
+GET/POST /v1/crew/contests · DELETE /v1/crew/contests/{id}
 POST /internal/digest/run            daily scheduler (X-Digest-Secret header)
 OpenAPI docs at /docs.
 """
@@ -39,7 +43,7 @@ import permits
 import trades
 import trigger_leads
 from api import billing, digest
-from api import payday
+from api import crew, payday
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
 from api.cache import cached
@@ -537,6 +541,204 @@ def payday_settings_put(body: PaydaySettings, user: User = Depends(current_user)
 def payday_won(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
     rows = payday.won_not_logged(pipe.list_entries(settings, user), payday.list_sales(settings, user))
     return {"count": len(rows), "deals": rows}
+
+
+# --------------------------------------------------------------------------- #
+# Crew: teams for sales managers
+# --------------------------------------------------------------------------- #
+class CrewCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    display_name: str = Field("", max_length=60)
+
+
+class CrewJoin(BaseModel):
+    code: str = Field(..., min_length=4, max_length=20)
+    display_name: str = Field("", max_length=60)
+
+
+class CrewRename(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+
+
+class CrewMemberEdit(BaseModel):
+    display_name: str | None = Field(None, min_length=1, max_length=60)
+    territory: str | None = Field(None, max_length=200)
+
+
+class CrewContest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    metric: Literal["closes", "leads_worked", "leads_added", "commission"] = "closes"
+    starts_on: date
+    ends_on: date
+    prize: str = Field("", max_length=200)
+
+
+def _crew_member(settings: Settings, user: User) -> dict:
+    me = crew.my_membership(settings, user)
+    if not me:
+        raise HTTPException(404, "You're not on a team yet.")
+    return me
+
+
+def _crew_manager(settings: Settings, user: User) -> dict:
+    me = _crew_member(settings, user)
+    if me["role"] != "manager":
+        raise HTTPException(403, "Only the team's manager can do that.")
+    return me
+
+
+def _crew_view(settings: Settings, user: User) -> dict:
+    me = crew.my_membership(settings, user)
+    if not me:
+        return {"team": None}
+    team = crew.get_team(settings, me["team_id"]) or {}
+    manager = me["role"] == "manager"
+    members = crew.list_members(settings, me["team_id"])
+    if not manager:  # reps see teammates' names and territories, not their emails
+        members = [{k: v for k, v in m.items() if k != "email"} for m in members]
+    return {
+        "team": {"id": team.get("id"), "name": team.get("name"), **({"join_code": team.get("join_code")} if manager else {})},
+        "me": {"user_id": user.id, "role": me["role"], "display_name": me["display_name"], "territory": me["territory"]},
+        "members": members,
+        "metrics": crew.METRICS,
+    }
+
+
+@app.get("/v1/crew")
+def crew_get(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return _crew_view(settings, user)
+
+
+@app.post("/v1/crew")
+def crew_create(body: CrewCreate, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    crew.create_team(settings, user, body.name.strip(), body.display_name.strip())
+    return _crew_view(settings, user)
+
+
+@app.put("/v1/crew")
+def crew_rename(body: CrewRename, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    me = _crew_manager(settings, user)
+    crew.update_team(settings, me["team_id"], {"name": body.name.strip()})
+    return _crew_view(settings, user)
+
+
+@app.delete("/v1/crew")
+def crew_delete(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    me = _crew_manager(settings, user)
+    crew.delete_team(settings, me["team_id"])
+    return {"team": None}
+
+
+@app.post("/v1/crew/join")
+def crew_join(body: CrewJoin, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    team = crew.team_by_code(settings, crew.clean_code(body.code))
+    if not team:
+        raise HTTPException(404, "That join code doesn't match a team. Check it with your manager.")
+    if crew.count_members(settings, team["id"]) >= crew.MAX_MEMBERS:
+        raise HTTPException(409, "That team is full.")
+    crew.add_member(settings, team["id"], user, body.display_name.strip(), "rep")
+    return _crew_view(settings, user)
+
+
+@app.post("/v1/crew/leave")
+def crew_leave(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    me = _crew_member(settings, user)
+    if me["role"] == "manager":
+        raise HTTPException(409, "You manage this team. Delete the team instead of leaving it.")
+    crew.remove_member(settings, me["team_id"], user.id)
+    return {"team": None}
+
+
+@app.post("/v1/crew/code")
+def crew_new_code(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    me = _crew_manager(settings, user)
+    crew.update_team(settings, me["team_id"], {"join_code": crew.new_code()})
+    return _crew_view(settings, user)
+
+
+@app.put("/v1/crew/members/{member_id}")
+def crew_member_edit(member_id: str, body: CrewMemberEdit, user: User = Depends(current_user),
+                     settings: Settings = Depends(get_settings)) -> dict:
+    me = _crew_member(settings, user)
+    fields = {k: v.strip() for k, v in body.model_dump(exclude_none=True).items()}
+    if member_id != user.id:
+        _crew_manager(settings, user)  # only managers edit others
+    elif me["role"] != "manager":
+        fields.pop("territory", None)  # reps set their own name; the manager assigns territories
+    if fields:
+        crew.update_member(settings, me["team_id"], member_id, fields)
+    return _crew_view(settings, user)
+
+
+@app.delete("/v1/crew/members/{member_id}")
+def crew_member_remove(member_id: str, user: User = Depends(current_user),
+                       settings: Settings = Depends(get_settings)) -> dict:
+    me = _crew_manager(settings, user)
+    if member_id == user.id:
+        raise HTTPException(409, "You manage this team. Delete the team instead of removing yourself.")
+    crew.remove_member(settings, me["team_id"], member_id)
+    return _crew_view(settings, user)
+
+
+@app.get("/v1/crew/leaderboard")
+def crew_leaderboard(period: str = "week", metric: str = "closes", user: User = Depends(current_user),
+                     settings: Settings = Depends(get_settings)) -> dict:
+    me = _crew_member(settings, user)
+    manager = me["role"] == "manager"
+    if metric not in crew.METRICS or (metric in crew.MANAGER_ONLY_METRICS and not manager):
+        metric = "closes"
+    start, end = crew.period_range(period, date.today())
+    members = crew.list_members(settings, me["team_id"])
+    ids = [m["user_id"] for m in members]
+    pipeline_rows, sales = crew.team_activity(settings, ids, start)
+    stats = crew.score(ids, pipeline_rows, sales, start, end)
+    return {"period": period, "start": start.isoformat(), "end": end.isoformat(), "metric": metric,
+            "rows": crew.leaderboard(members, stats, metric, manager), "totals": crew.totals(stats, manager)}
+
+
+@app.get("/v1/crew/contests")
+def crew_contests(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    me = _crew_member(settings, user)
+    manager = me["role"] == "manager"
+    contests = crew.list_contests(settings, me["team_id"])
+    today = date.today()
+    live = [c for c in contests if crew._d(c["ends_on"]) >= today - timedelta(days=30)]
+    if live:
+        members = crew.list_members(settings, me["team_id"])
+        ids = [m["user_id"] for m in members]
+        since = min(crew._d(c["starts_on"]) for c in live)
+        pipeline_rows, sales = crew.team_activity(settings, ids, since)
+        for c in live:
+            start, end = crew._d(c["starts_on"]), min(crew._d(c["ends_on"]), today)
+            stats = crew.score(ids, pipeline_rows, sales, start, end) if start <= today else crew.score(ids, [], [], start, start)
+            rows = crew.leaderboard(members, stats, c["metric"], show_money=True)
+            # Money contests: reps see the standings, not each other's dollar amounts.
+            c["standings"] = [{"rank": r["rank"], "name": r["name"], "user_id": r["user_id"],
+                               "value": r.get(c["metric"]) if (manager or c["metric"] not in crew.MANAGER_ONLY_METRICS
+                                                              or r["user_id"] == user.id) else None}
+                              for r in rows]
+            c["status"] = "upcoming" if start > today else "ended" if crew._d(c["ends_on"]) < today else "live"
+    return {"contests": contests}
+
+
+@app.post("/v1/crew/contests")
+def crew_contest_create(body: CrewContest, user: User = Depends(current_user),
+                        settings: Settings = Depends(get_settings)) -> dict:
+    me = _crew_manager(settings, user)
+    if body.ends_on < body.starts_on:
+        raise HTTPException(422, "The contest has to end on or after the day it starts.")
+    if (body.ends_on - body.starts_on).days > 92:
+        raise HTTPException(422, "Keep contests to three months or less.")
+    return crew.create_contest(settings, me["team_id"], {**body.model_dump(), "starts_on": body.starts_on.isoformat(),
+                                                         "ends_on": body.ends_on.isoformat()})
+
+
+@app.delete("/v1/crew/contests/{contest_id}")
+def crew_contest_delete(contest_id: int, user: User = Depends(current_user),
+                        settings: Settings = Depends(get_settings)) -> dict:
+    me = _crew_manager(settings, user)
+    crew.delete_contest(settings, me["team_id"], contest_id)
+    return {"deleted": contest_id}
 
 
 class CheckoutBody(BaseModel):
