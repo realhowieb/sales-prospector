@@ -24,6 +24,8 @@ class Settings:
     stripe_webhook_secret: str = ""
     stripe_price_monthly: str = ""
     stripe_price_yearly: str = ""
+    stripe_price_team_monthly: str = ""  # HS Finest Sales Team, per rep seat
+    stripe_price_team_yearly: str = ""
 
 
 def load_settings() -> Settings:
@@ -44,4 +46,6 @@ def load_settings() -> Settings:
         stripe_webhook_secret=os.environ.get("STRIPE_WEBHOOK_SECRET", ""),
         stripe_price_monthly=os.environ.get("STRIPE_PRICE_MONTHLY", ""),
         stripe_price_yearly=os.environ.get("STRIPE_PRICE_YEARLY", ""),
+        stripe_price_team_monthly=os.environ.get("STRIPE_PRICE_TEAM_MONTHLY", ""),
+        stripe_price_team_yearly=os.environ.get("STRIPE_PRICE_TEAM_YEARLY", ""),
     )

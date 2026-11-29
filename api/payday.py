@@ -188,6 +188,16 @@ def list_sales(settings: Settings, user: User) -> list[dict]:
     return r.json()
 
 
+def count_logged_since(settings: Settings, user: User, since: date) -> int:
+    """Sales this person logged (created) on or after `since`, for the free plan's monthly limit."""
+    r = requests.get(_sales_url(settings), headers=_headers(settings, {"Prefer": "count=exact", "Range": "0-0"}),
+                     params={"select": "id", "owner_user_id": f"eq.{user.id}", "created_at": f"gte.{since.isoformat()}"},
+                     timeout=20)
+    _check(r)
+    total = r.headers.get("content-range", "*/0").rsplit("/", 1)[-1]
+    return int(total) if total.isdigit() else len(r.json())
+
+
 def create_sale(settings: Settings, user: User, sale: dict, prospect_id: str | None = None) -> dict:
     row = {**sale, "owner_user_id": user.id, "prospect_id": prospect_id or None}
     r = requests.post(_sales_url(settings), headers=_headers(settings, {"Prefer": "return=representation"}),

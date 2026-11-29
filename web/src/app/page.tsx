@@ -259,7 +259,7 @@ export default function TriggerLeads() {
           pro ? (
             <button className="ghost" disabled={Boolean(loading)} onClick={() => run(true)}>📞 Look up phone &amp; email</button>
           ) : (
-            <Link className="button ghost" href="/account/" title="Phone & email lookup is a Pro feature">📞 Look up phone &amp; email · Pro</Link>
+            <Link className="button ghost" href="/account/" title="Phone & email lookup is part of HS Finest Sales Pro">📞 Look up phone &amp; email · Sales Pro</Link>
           )
         )}
       </div>

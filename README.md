@@ -45,6 +45,28 @@ Setup:
    signs in only through accounts.hsfinest.com). Custom domain `payday.hsfinest.com`.
 4. Redeploy accounts.hsfinest.com so its app list shows Payday.
 
+## Plans (HS Finest Sales Pro and Sales Team)
+
+One plan covers the HS Finest sales apps (FirstKnock, Payday and Crew), on the shared HS Finest account.
+Stock Scanner keeps its own plans.
+
+| Plan | Price | Includes |
+|---|---|---|
+| Free | $0 | FirstKnock's top 10 leads per search and 25 saved leads; Payday up to 15 sales a month; Crew teams up to 3 reps |
+| **HS Finest Sales Pro** | $29/mo or $290/yr | FirstKnock Pro (every lead, lead email, contact lookup, unlimited pipeline, CSV) + unlimited Payday |
+| **HS Finest Sales Team** | $25 per rep seat a month (or $250/yr) | Crew with no rep limit, and Sales Pro for every rep on the team; manager seat free |
+
+How it works (`api/billing.py`): a personal plan lives in the user's Supabase `app_metadata` (set by the
+Stripe webhook, internally `plan: "pro"`); a team plan lives on `crew_teams`
+([`migrations/025_sales_team_plan.sql`](migrations/025_sales_team_plan.sql)). The API treats anyone on a
+paid team as Pro. Seat counts follow the team: reps joining or leaving update the Stripe subscription
+(prorated). Checkout can start from FirstKnock's Account page, Payday's Plan page or Crew's Team page and
+returns there.
+
+API env vars: `STRIPE_PRICE_MONTHLY` / `STRIPE_PRICE_YEARLY` (Sales Pro) and `STRIPE_PRICE_TEAM_MONTHLY` /
+`STRIPE_PRICE_TEAM_YEARLY` (Sales Team, per seat), plus `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`.
+The Stripe webhook needs `checkout.session.completed` and `customer.subscription.created/updated/deleted`.
+
 ## Crew (crew.hsfinest.com): teams for sales managers
 
 *Crew by HS Finest* gives door-to-door sales managers a team: a live leaderboard (closes, leads

@@ -35,7 +35,7 @@ export default function Nav() {
         ))}
       </nav>
       <div className="account">
-        <Link href="/account/" className={pro ? "plan-pill pro" : "plan-pill"}>{pro ? "Pro" : "⭐ Upgrade"}</Link>
+        <Link href="/account/" className={pro ? "plan-pill pro" : "plan-pill"}>{pro ? "Sales Pro" : "⭐ Upgrade"}</Link>
         <select className="trade-pick" aria-label="What you sell" title="What you sell — leads are ranked for this"
           value={trade.id}
           onChange={async (e) => {

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Onboard from "@/components/Onboard";
+import PlanPanel from "@/components/PlanPanel";
 import { api, day, type CrewView, type Member, type TeamView } from "@/lib/api";
 import { useCrew } from "@/lib/useCrew";
 
@@ -58,7 +59,7 @@ function MemberRow({ m, view, onChange }: { m: Member; view: TeamView; onChange:
 }
 
 export default function Team() {
-  const { view, setView, error } = useCrew();
+  const { view, setView, error, reload } = useCrew();
   const [note, setNote] = useState("");
   const [err, setErr] = useState("");
   const [teamName, setTeamName] = useState<string | null>(null);
@@ -104,6 +105,8 @@ export default function Team() {
           </div>
         </section>
       )}
+
+      <PlanPanel view={view} onRefresh={reload} />
 
       <section className="panel" style={{ marginBottom: 14 }}>
         <h2>Members ({view.members.length})</h2>

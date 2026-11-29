@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useSession } from "@/components/AuthGate";
 import { api } from "@/lib/api";
-import { FREE_LIMITS, PRICES, usePlan } from "@/lib/plan";
+import { FREE_LIMITS, PLAN_NAME, PRICES, usePlan } from "@/lib/plan";
 import { supabase } from "@/lib/supabase";
 import { useTrade } from "@/lib/trades";
 
@@ -13,11 +13,12 @@ const PRO_FEATURES = [
   "Phone & email lookup for new liquor licenses",
   "Unlimited saved leads in My Pipeline",
   "CSV download for every list",
+  "Payday Pro: unlimited commission tracking at payday.hsfinest.com",
 ];
 
 export default function Account() {
   const session = useSession();
-  const { pro, status } = usePlan();
+  const { pro, team, status } = usePlan();
   const trade = useTrade();
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
@@ -25,17 +26,17 @@ export default function Account() {
   // Back from Stripe Checkout: the webhook may land a moment later, so refresh the session a few times.
   useEffect(() => {
     if (typeof window === "undefined" || !new URLSearchParams(location.search).has("upgraded")) return;
-    setMsg({ kind: "info", text: "Payment received — switching your account to Pro…" });
+    setMsg({ kind: "info", text: `Payment received — switching your account to ${PLAN_NAME}…` });
     let tries = 0;
     const tick = async () => {
       const { data } = await supabase.auth.refreshSession();
       if (data.session?.user.app_metadata?.plan === "pro") {
-        setMsg({ kind: "ok", text: "You're on Pro. Thanks! Turn on your lead email from the Lead email page." });
+        setMsg({ kind: "ok", text: `You're on ${PLAN_NAME}. Thanks! Turn on your lead email from the Lead email page.` });
         history.replaceState(null, "", "/account/");
       } else if (++tries < 8) {
         setTimeout(tick, 2500);
       } else {
-        setMsg({ kind: "info", text: "Payment received. Pro can take a minute to show up — refresh this page shortly." });
+        setMsg({ kind: "info", text: `Payment received. ${PLAN_NAME} can take a minute to show up — refresh this page shortly.` });
       }
     };
     tick();
@@ -71,11 +72,14 @@ export default function Account() {
         </div>
 
         <div className={`panel plan ${pro ? "current" : "featured"}`}>
-          <h2>Pro</h2>
+          <h2>{PLAN_NAME}</h2>
+          <p className="muted" style={{ marginTop: -4 }}>FirstKnock Pro and Payday Pro in one plan</p>
           <p className="price">${PRICES.month}<small>/month</small></p>
           <p className="muted" style={{ marginTop: -6 }}>or ${PRICES.year}/year — two months free</p>
           <ul>{PRO_FEATURES.map((f) => <li key={f}>{f}</li>)}</ul>
-          {pro ? (
+          {team ? (
+            <span className="tag hot">Included with your Crew team&apos;s plan</span>
+          ) : pro ? (
             <>
               <span className="tag hot">Your plan{status !== "active" ? ` · ${status.replace("_", " ")}` : ""}</span>
               <div className="row" style={{ marginTop: 12 }}>
@@ -98,7 +102,8 @@ export default function Account() {
       </div>
 
       {msg && <div className={`notice ${msg.kind}`}>{msg.text}</div>}
-      <p className="muted" style={{ fontSize: "0.85rem" }}>Payments are handled by Stripe. Cancel anytime from Manage billing; you keep Pro until the end of the period.</p>
+      <p className="muted" style={{ fontSize: "0.85rem" }}>Payments are handled by Stripe. Cancel anytime from Manage billing; you keep {PLAN_NAME} until the end of the period.
+        Managing a team? <a href="https://crew.hsfinest.com/">Crew</a>&apos;s team plan includes {PLAN_NAME} for every rep.</p>
     </div>
   );
 }

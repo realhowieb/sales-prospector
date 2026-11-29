@@ -98,7 +98,7 @@ export default function WeeklyEmail() {
       </p>
 
       {!pro && (
-        <div className="notice info upsell">The lead email is part of Pro. <Link href="/account/">Upgrade</Link> to turn it on.</div>
+        <div className="notice info upsell">The lead email is part of HS Finest Sales Pro. <Link href="/account/">Upgrade</Link> to turn it on.</div>
       )}
       <div className="panel" style={pro ? undefined : { opacity: 0.6, pointerEvents: "none" }}>
         <label className="check-label" style={{ fontSize: "1.05rem" }}>

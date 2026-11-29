@@ -85,6 +85,7 @@ class CrewRouteTests(unittest.TestCase):
             mock.patch.object(crew, "get_team", return_value={"id": "t1", "name": "Bay Crew", "join_code": "ABCD2345"}),
             mock.patch.object(crew, "list_members", return_value=MEMBERS),
             mock.patch.object(crew, "team_activity", return_value=(PIPELINE, SALES)),
+            mock.patch.object(crew, "team_plan", return_value=dict(crew.FREE_PLAN)),
         ]
         for p in self.patches:
             p.start()

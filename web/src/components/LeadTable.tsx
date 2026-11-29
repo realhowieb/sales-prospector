@@ -145,7 +145,7 @@ export default function LeadTable<T extends Record<string, unknown>>({ rows, col
             Download CSV
           </button>
         ) : (
-          <Link className="button ghost" href="/account/" title="CSV download is a Pro feature">Download CSV · Pro</Link>
+          <Link className="button ghost" href="/account/" title="CSV download is part of HS Finest Sales Pro">Download CSV · Sales Pro</Link>
         )}
       </div>
       {msg && <div className={`notice ${msg.kind}`}>{msg.text}</div>}
@@ -206,7 +206,7 @@ export default function LeadTable<T extends Record<string, unknown>>({ rows, col
       </div>
       {limited && (
         <div className="notice info upsell">
-          Showing the top {rows.length} of {total ?? rows.length} leads. <Link href="/account/">Upgrade to Pro</Link> to see all of them, plus the daily or weekly lead email, phone &amp; email lookup and CSV.
+          Showing the top {rows.length} of {total ?? rows.length} leads. <Link href="/account/">Upgrade to HS Finest Sales Pro</Link> to see all of them, plus the daily or weekly lead email, phone &amp; email lookup and CSV.
         </div>
       )}
     </div>
