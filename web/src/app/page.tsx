@@ -43,6 +43,27 @@ const hotSignal = (s: unknown) => /^(Move|Build)/.test(String(s));
 
 const pitchCol: Column<Row> = { key: "Pitch", label: "Pitch", className: "wrap" };
 
+const place = (r: Row) => [r.Address, r.City].filter(Boolean).join(", ");
+const num = (v: unknown) => (v === null || v === undefined || v === "" ? null : Number(v));
+
+/** Details row: what to say at the door, plus the basics for the visit. */
+function Opener({ r }: { r: Row }) {
+  return (
+    <div className="details">
+      {Boolean(r.Opener) && <div className="opener"><b>At the door:</b> “{String(r.Opener)}”</div>}
+      {Boolean(r.Pitch) && <div><b>Lead with:</b> {String(r.Pitch)}</div>}
+      {Boolean(place(r)) && (
+        <div className="muted">
+          {place(r)} ·{" "}
+          <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${r.Business || ""} ${place(r)}`)}`}
+            target="_blank" rel="noopener noreferrer">Google Maps</a>
+        </div>
+      )}
+    </div>
+  );
+}
+const details = (r: Row) => <Opener r={r} />;
+
 const permitCols: Column<Row>[] = [
   { key: "Score", label: "Score", render: (r) => <ScoreBar value={Number(r.Score)} /> },
   { key: "Opened", label: "Filed", className: "nowrap" },
@@ -272,9 +293,9 @@ export default function TriggerLeads() {
             <div className="notice info">Nothing found for these cities. Try a longer look-back.</div>
           ) : source === "permits" ? (
             <LeadTable rows={rows} total={total} limited={limited} columns={permitCols} csvName="build_outs.csv"
-              rowId={(r) => `permit-${r["Permit #"]}`}
+              rowId={(r) => `permit-${r["Permit #"]}`} details={details}
               toPipeline={(r) => ({
-                name: String(r.Business || r.Address), category: String(r.Signal),
+                name: String(r.Business || r.Address), category: String(r.Signal), address: place(r),
                 note: [
                   `${r.Signal} filed ${r.Opened}`, `${r.Address}, ${r.City}`, r.Value ? `Job ${money(r.Value)}` : "",
                   r.Contractor ? `Contractor: ${r.Contractor}` : "", `Permit ${r["Permit #"]}`, r.Pitch ? `Pitch: ${r.Pitch}` : "", String(r.Description).slice(0, 300),
@@ -282,20 +303,21 @@ export default function TriggerLeads() {
               })} />
           ) : source === "licenses" ? (
             <LeadTable rows={rows} total={total} limited={limited} columns={licenseCols} csvName="license_leads.csv"
-              rowId={(r) => `abc-${r["ABC file #"]}`}
+              rowId={(r) => `abc-${r["ABC file #"]}`} details={details}
               toPipeline={(r) => ({
-                name: String(r.Business), category: String(r.Type),
+                name: String(r.Business), category: String(r.Type), address: place(r), phone: String(r.Phone || ""),
                 note: [r.Trigger, `${r.Address}, ${r.City}`, r.Phone, r.Email, `Owner: ${r["Person to ask for"] || r.Owner}`, r.Pitch && `Pitch: ${r.Pitch}`].filter(Boolean).join(" · "),
               })} />
           ) : source === "news" ? (
             <LeadTable rows={rows} total={total} limited={limited} columns={newsCols} csvName="news_leads.csv"
-              rowId={(r) => `news-${hash(String(r.Link))}`}
+              rowId={(r) => `news-${hash(String(r.Link))}`} details={details}
               toPipeline={(r) => ({ name: String(r.Headline).slice(0, 80), category: String(r.Signal), note: `${r.Signal} · ${r.City} · ${r.Date} · ${r.Link}` })} />
           ) : (
             <LeadTable rows={rows} total={total} limited={limited} columns={mapCols} csvName="new_on_map.csv"
-              rowId={(r) => `osm-${r["OSM id"]}`}
+              rowId={(r) => `osm-${r["OSM id"]}`} details={details}
               toPipeline={(r) => ({
-                name: String(r.Business), category: String(r.Kind),
+                name: String(r.Business), category: String(r.Kind), address: place(r), phone: String(r.Phone || ""),
+                lat: num(r.lat), lon: num(r.lon),
                 note: [`New on map ${r.Added}`, r.Address, r.Phone, r.Email].filter(Boolean).join(" · "),
               })} />
           )}
