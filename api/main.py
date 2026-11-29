@@ -674,7 +674,7 @@ class PaydaySale(BaseModel):
 
 class PayoutPart(BaseModel):
     label: str = Field("", max_length=60)
-    kind: Literal["percent", "flat"] = "percent"
+    kind: Literal["percent", "flat", "share"] = "percent"
     amount: float = Field(..., gt=0, le=1_000_000)
     when: Literal["signing", "days_after", "next_payday"] = "signing"
     days: int = Field(0, ge=0, le=365)
@@ -729,12 +729,15 @@ def payday_create(body: PaydaySale, user: User = Depends(current_user),
 
 
 def _apply_rule(settings: Settings, user: User, sale: dict, keep_labels: set[str] | None = None) -> list[dict]:
-    """With a payout rule: the sale's commission becomes the sum of its scheduled payments, its expected pay
+    """With a payout rule: the sale's commission becomes the sum of its scheduled payments (a rule that splits
+    the commission splits the one entered), its expected pay
     date the first of them, and its clawback window the rule's (unless set on the sale). Returns the plan."""
     if not sale.get("rule_id"):
         return []
     rule = payday.get_rule(settings, user, sale["rule_id"])
-    planned = prules.plan(sale["sale_amount"], date.fromisoformat(sale["sold_on"]), rule)
+    if prules.splits_commission(rule) and not sale.get("commission"):
+        raise HTTPException(422, "Enter your commission for this sale. Your payout rule splits it into payments.")
+    planned = prules.plan(sale["sale_amount"], date.fromisoformat(sale["sold_on"]), rule, sale.get("commission") or 0)
     sale["commission"] = round(sum(p["amount"] for p in planned), 2)
     pending = [p for p in planned if p["label"] not in (keep_labels or set())]
     if sale["status"] == "pending" and pending:

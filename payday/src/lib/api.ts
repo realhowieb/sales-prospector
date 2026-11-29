@@ -130,7 +130,7 @@ export function today(): string {
 }
 
 // ---- Payout rules, scheduled payments, cash-flow timeline, paycheck audit -------------------------
-export type PartKind = "percent" | "flat";
+export type PartKind = "percent" | "flat" | "share"; // share: % of the commission the rep enters
 export type PartWhen = "signing" | "days_after" | "next_payday";
 export type PayoutPart = { label: string; kind: PartKind; amount: number; when: PartWhen; days: number };
 export type PaySchedule = { every: "weekly" | "biweekly" | "semimonthly" | "monthly"; anchor: string } | null;
@@ -154,6 +154,7 @@ export type Audit = { start: string; end: string; rows: Payment[]; expected: num
 export type Payout = { id: number; sale_id: number; label: string; amount: number; expected_on: string | null; status: Status; paid_on: string | null };
 
 /** The commission a rule gives for a sale amount (the server works out the dates). */
+export const splitsCommission = (rule: PayoutRule | undefined) => !!rule?.parts.some((p) => p.kind === "share");
 export const ruleTotal = (rule: PayoutRule | undefined, saleAmount: number) =>
   rule ? Math.round(rule.parts.reduce((t, p) => t + (p.kind === "percent" ? (saleAmount * p.amount) / 100 : p.amount), 0) * 100) / 100 : 0;
 
