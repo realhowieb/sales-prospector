@@ -190,3 +190,17 @@ button.small, .button.small { padding: 4px 10px; font-size: 0.82rem; }
 .plan-pill { padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: var(--accent); color: var(--accent-ink); white-space: nowrap; }
 .plan-pill:hover { text-decoration: none; opacity: 0.9; }
 .plan-pill.pro { background: var(--accent-soft); color: var(--accent); }
+
+/* ---- Phone polish ---- */
+@media (max-width: 720px) {
+  /* Logo and account buttons share the first row when they fit; the page links get their own row. */
+  .topbar .brand { flex: 1 1 auto; }
+  .account { flex: 0 1 auto; justify-content: flex-end; }
+  /* Smaller stat tiles, two to a row; an odd last tile spans the row instead of sitting alone. */
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+  .stats > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .stat { padding: 9px 11px; }
+  .stat b { font-size: 1.25rem; }
+  .page { padding: 16px 12px 48px; }
+  h1 { font-size: 1.4rem; }
+}

@@ -302,3 +302,33 @@ table.mini th, table.mini td { padding: 4px 12px 4px 0; text-align: left; }
 .outcomes .bar { height: 10px; background: var(--bar); border-radius: 5px; overflow: hidden; }
 .outcomes .bar span { display: block; height: 100%; background: var(--accent); }
 .outcomes b { text-align: right; }
+
+/* ---- Phone polish ---- */
+@media (max-width: 720px) {
+  /* Logo and account buttons share the first row when they fit; the page links get their own row. */
+  .topbar .brand { flex: 1 1 auto; }
+  .account { flex: 0 1 auto; justify-content: flex-end; }
+  /* Smaller stat tiles, two to a row; an odd last tile spans the row instead of sitting alone. */
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+  .stats > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .stat { padding: 9px 11px; }
+  .stat b { font-size: 1.25rem; }
+  .page { padding: 16px 12px 48px; }
+  h1 { font-size: 1.4rem; }
+}
+
+@media (max-width: 720px) {
+  /* FirstKnock's account row (plan, trade, sign out) is too wide for the logo row: give it its own. */
+  .account { flex: 1 1 100%; justify-content: flex-start; }
+  .call-list li > span:first-child { min-width: 0; }
+}
+/* Laptops and tablets: the email lives on the Account page; a narrower trade picker keeps every link in view. */
+@media (max-width: 1440px) {
+  .account .email { display: none; }
+  .account .trade-pick { max-width: 170px; }
+}
+@media (min-width: 721px) and (max-width: 1180px) {
+  .topbar { flex-wrap: wrap; row-gap: 6px; }
+  .topbar nav { order: 3; flex: 1 1 100%; }
+  .account { margin-left: auto; }
+}
