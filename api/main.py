@@ -11,17 +11,18 @@ GET  /v1/leads/new-on-map             businesses newly added to OpenStreetMap
 GET  /v1/leads/permits                commercial build-out / move-in permits (Palo Alto so far)
 GET  /v1/discover                     businesses in an area by category, scored
 GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}
-GET/PUT /v1/digest · POST /v1/digest/test   weekly email settings / send a test now
+GET/PUT /v1/digest · POST /v1/digest/test   lead email settings (daily or weekly) / send a test now
 Payday (payday.hsfinest.com, commission tracking):
 GET/POST /v1/payday/sales · PUT/DELETE /v1/payday/sales/{id}
 GET /v1/payday/summary?month=YYYY-MM · GET/PUT /v1/payday/settings
 GET /v1/payday/won                    FirstKnock leads marked Won that aren't logged yet
-POST /internal/digest/run            Monday scheduler (X-Digest-Secret header)
+POST /internal/digest/run            daily scheduler (X-Digest-Secret header)
 OpenAPI docs at /docs.
 """
 from __future__ import annotations
 
 import threading
+from typing import Literal
 import time
 from datetime import date, timedelta
 
@@ -343,6 +344,11 @@ def discover(metro: str = "", area: str = "", categories: str = Query(..., descr
     query = discover_core.build_query(bbox, cats, cap)
     elements = cached(("discover", query), 3600, lambda: discover_fetch(query))
     rows = discover_core.parse_listings(elements, profile)
+    t = trades.get(trade)
+    for r in rows:
+        bucket = trades.bucket_of_text(f"{r.get('category', '')} {r.get('name', '')}")
+        r["pitch"] = t["pitch"].get(bucket, t["pitch"].get("other", ""))
+        r["opener"] = trades.opener(trade, bucket, established=True)
     shown, limited = billing.limit_rows(rows, user.pro)
     return {"area": label, "count": len(rows), "prospects": shown, "limited": limited}
 
@@ -354,14 +360,33 @@ class PipelineEntry(BaseModel):
     note: str = Field("", max_length=4000)
     next_follow_up: date | None = None
     outcome: str = Field("", max_length=200)
-    # Sent only when the rep logs a call, so other edits never reset them.
+    # Sent only when the rep logs a call or visit, so other edits never reset them.
     last_contacted: date | None = None
     call_attempts: int | None = Field(None, ge=0, le=999)
+    # Where the lead is, for the knock route; sent when known. won_at is set when a lead moves to Won.
+    address: str | None = Field(None, max_length=300)
+    phone: str | None = Field(None, max_length=60)
+    lat: float | None = Field(None, ge=-90, le=90)
+    lon: float | None = Field(None, ge=-180, le=180)
+    won_at: date | None = None
+
+
+OPTIONAL_PIPELINE_FIELDS = ("last_contacted", "call_attempts", "address", "phone", "lat", "lon", "won_at")
+
+
+def _is_new_lead(prospect_id: str) -> bool:
+    """Trigger leads (permits, licenses, news, new on the map) are openings; Discover and imports may not be."""
+    return prospect_id.startswith(("permit-", "abc-", "news-", "osm-"))
 
 
 @app.get("/v1/pipeline")
-def pipeline_list(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+def pipeline_list(trade: str = trades.DEFAULT_TRADE, user: User = Depends(current_user),
+                  settings: Settings = Depends(get_settings)) -> dict:
     rows = pipe.list_entries(settings, user)
+    for r in rows:  # computed, not stored: follows the rep's current trade
+        pid = str(r.get("prospect_id") or "")
+        bucket = trades.bucket_of_text(f"{r.get('category') or ''} {r.get('name') or ''}")
+        r["opener"] = trades.opener(trade, bucket, str(r.get("category") or ""), established=not _is_new_lead(pid))
     return {"count": len(rows), "entries": rows}
 
 
@@ -375,11 +400,11 @@ def pipeline_put(prospect_id: str, entry: PipelineEntry, user: User = Depends(cu
         raise HTTPException(402, f"Free accounts can save {billing.FREE_PIPELINE} leads. Upgrade to Pro for unlimited.")
     data = entry.model_dump()
     data["next_follow_up"] = entry.next_follow_up.isoformat() if entry.next_follow_up else None
-    for key in ("last_contacted", "call_attempts"):
+    for key in OPTIONAL_PIPELINE_FIELDS:
         if key not in entry.model_fields_set:
             data.pop(key)
-    if data.get("last_contacted"):
-        data["last_contacted"] = entry.last_contacted.isoformat()
+        elif isinstance(data[key], date):
+            data[key] = data[key].isoformat()
     return pipe.upsert_entry(settings, user, prospect_id, data)
 
 
@@ -395,13 +420,18 @@ class DigestSettings(BaseModel):
     trade: str = trades.DEFAULT_TRADE
     territory: str = Field(digest.DEFAULT_TERRITORY, max_length=500)
     sources: list[str] = Field(default_factory=lambda: list(digest.SOURCES))
+    frequency: Literal["daily", "weekly"] = "weekly"
+    include_calls: bool = True
 
 
 @app.get("/v1/digest")
 def digest_get(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
     sub = digest.get_subscription(settings, user.id) or {
         "active": False, "territory": digest.DEFAULT_TERRITORY, "sources": list(digest.SOURCES), "last_sent_at": None}
-    return {**{k: sub.get(k) for k in digest.PUBLIC}, "email": user.email, "sources_available": digest.SOURCES}
+    out = {k: sub.get(k) for k in digest.PUBLIC}
+    out["frequency"] = out.get("frequency") or "weekly"
+    out["include_calls"] = out.get("include_calls") is not False
+    return {**out, "email": user.email, "sources_available": digest.SOURCES}
 
 
 @app.put("/v1/digest")
@@ -413,8 +443,12 @@ def digest_put(body: DigestSettings, user: User = Depends(current_user),
     sources = [s for s in body.sources if s in digest.SOURCES]
     if body.active and not sources:
         raise HTTPException(422, "Pick at least one source.")
-    sub = digest.save_subscription(settings, user.id, user.email, body.active, body.territory, sources)
-    return {k: sub.get(k) for k in digest.PUBLIC}
+    sub = digest.save_subscription(settings, user.id, user.email, body.active, body.territory, sources,
+                                   body.frequency, body.include_calls)
+    out = {k: sub.get(k) for k in digest.PUBLIC}
+    out["frequency"] = out.get("frequency") or "weekly"
+    out["include_calls"] = out.get("include_calls") is not False
+    return out
 
 
 @app.post("/v1/digest/test")
@@ -423,7 +457,8 @@ def digest_test(body: DigestSettings, user: User = Depends(current_user),
     billing.require_pro(user.pro, "The weekly email")
     _throttle(f"digest-test:{user.id}", 120)
     sources = [s for s in body.sources if s in digest.SOURCES] or list(digest.SOURCES)
-    return digest.send_test(settings, user.email, body.territory, sources, DIGEST_LOADERS, _cities, body.trade)
+    return digest.send_test(settings, user.email, body.territory, sources, DIGEST_LOADERS, _cities, body.trade,
+                            user.id, body.frequency, body.include_calls)
 
 
 @app.post("/internal/digest/run")

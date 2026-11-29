@@ -1,9 +1,24 @@
 "use client";
 
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { addToPipeline, downloadCsv, toCsv } from "@/lib/api";
+import { useRouter } from "next/navigation";
+import { addToPipeline, api, downloadCsv, toCsv, type NewLead, type PipelineEntry } from "@/lib/api";
+import { nameKey, saveRouteStops } from "@/lib/field";
 import { usePlan } from "@/lib/plan";
+
+// One pipeline read shared by every lead table on the page, refreshed after adding.
+let pipelineIndex: Promise<{ ids: Set<string>; names: Map<string, string> }> | null = null;
+
+function loadPipelineIndex() {
+  pipelineIndex ??= api<{ entries: PipelineEntry[] }>("/v1/pipeline")
+    .then((r) => ({
+      ids: new Set(r.entries.map((e) => e.prospect_id)),
+      names: new Map(r.entries.filter((e) => e.name).map((e) => [nameKey(e.name), e.name] as [string, string])),
+    }))
+    .catch(() => ({ ids: new Set<string>(), names: new Map<string, string>() }));
+  return pipelineIndex;
+}
 
 export type Column<T> = { key: string; label: string; render?: (row: T) => ReactNode; className?: string };
 
@@ -11,7 +26,7 @@ type Props<T> = {
   rows: T[];
   columns: Column<T>[];
   rowId: (row: T) => string;
-  toPipeline: (row: T) => { name: string; category: string; note: string };
+  toPipeline: (row: T) => NewLead;
   csvName: string;
   total?: number; // how many the search found (free plans see the top few)
   limited?: boolean;
@@ -40,12 +55,37 @@ export function ExtLink({ href, label }: { href?: string; label?: string }) {
 
 export default function LeadTable<T extends Record<string, unknown>>({ rows, columns, rowId, toPipeline, csvName, total, limited, details }: Props<T>) {
   const { pro } = usePlan();
+  const router = useRouter();
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [saved, setSaved] = useState<{ ids: Set<string>; names: Map<string, string> } | null>(null);
   const [added, setAdded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [filter, setFilter] = useState("");
   const [open, setOpen] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    let live = true;
+    loadPipelineIndex().then((ix) => live && setSaved(ix));
+    return () => { live = false; };
+  }, []);
+
+  const inPipeline = (id: string) => added.has(id) || Boolean(saved?.ids.has(id));
+  /** Name of a saved lead that looks like this row (same business name, different source), if any. */
+  const lookalike = (r: T) => {
+    if (!saved || inPipeline(rowId(r))) return undefined;
+    const key = nameKey(toPipeline(r).name || "");
+    return key.length > 2 ? saved.names.get(key) : undefined;
+  };
+
+  function planRoute() {
+    const chosen = rows.filter((r) => picked.has(rowId(r)));
+    saveRouteStops(chosen.map((r) => {
+      const p = toPipeline(r);
+      return { id: rowId(r), name: p.name, address: p.address, lat: p.lat ?? null, lon: p.lon ?? null, note: p.note };
+    }));
+    router.push("/route/?from=picked");
+  }
 
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -64,14 +104,21 @@ export default function LeadTable<T extends Record<string, unknown>>({ rows, col
   async function addPicked() {
     setBusy(true);
     setMsg(null);
-    const chosen = rows.filter((r) => picked.has(rowId(r)));
-    try {
-      for (const r of chosen) {
-        const p = toPipeline(r);
-        await addToPipeline(rowId(r), p.name, p.category, p.note);
+    const chosen = rows.filter((r) => picked.has(rowId(r)) && !inPipeline(rowId(r)));
+    const twins = chosen.filter((r) => lookalike(r));
+    if (twins.length) {
+      const names = twins.slice(0, 5).map((r) => `• ${toPipeline(r).name}`).join("\n");
+      const ok = confirm(`${twins.length === 1 ? "This looks like a lead" : `${twins.length} of these look like leads`} already in your pipeline:\n${names}${twins.length > 5 ? "\n…" : ""}\n\nAdd anyway?`);
+      if (!ok) {
+        setBusy(false);
+        return;
       }
+    }
+    try {
+      for (const r of chosen) await addToPipeline(rowId(r), toPipeline(r));
       setAdded((prev) => new Set([...prev, ...chosen.map(rowId)]));
       setPicked(new Set());
+      pipelineIndex = null; // next table load sees the new leads
       setMsg({ kind: "ok", text: `Added ${chosen.length} to My Pipeline.` });
     } catch (e) {
       setMsg({ kind: "error", text: (e as Error).message });
@@ -88,6 +135,10 @@ export default function LeadTable<T extends Record<string, unknown>>({ rows, col
         <span className="spacer" />
         <button disabled={!picked.size || busy} onClick={addPicked}>
           {busy ? "Adding…" : `Add ${picked.size || ""} to pipeline`}
+        </button>
+        <button className="ghost" disabled={picked.size < 2} onClick={planRoute}
+          title="Put the picked leads in driving order and open them in Google Maps">
+          🧭 Route {picked.size >= 2 ? picked.size : ""}
         </button>
         {pro ? (
           <button className="ghost" onClick={() => downloadCsv(csvName, toCsv(shown, columns.map((c) => c.key)))}>
@@ -117,10 +168,13 @@ export default function LeadTable<T extends Record<string, unknown>>({ rows, col
                 <Fragment key={id}>
                 <tr className={picked.has(id) ? "picked" : ""}>
                   <td className="check">
-                    {added.has(id) ? (
-                      <span title="In your pipeline">✓</span>
+                    {inPipeline(id) ? (
+                      <span title="Already in your pipeline">✓</span>
                     ) : (
-                      <input type="checkbox" checked={picked.has(id)} onChange={() => toggle(id)} aria-label="Select lead" />
+                      <>
+                        <input type="checkbox" checked={picked.has(id)} onChange={() => toggle(id)} aria-label="Select lead" />
+                        {lookalike(r) && <span className="dupe" title={`“${lookalike(r)}” is already in your pipeline`}>≈</span>}
+                      </>
                     )}
                   </td>
                   {columns.map((c) => (
@@ -152,7 +206,7 @@ export default function LeadTable<T extends Record<string, unknown>>({ rows, col
       </div>
       {limited && (
         <div className="notice info upsell">
-          Showing the top {rows.length} of {total ?? rows.length} leads. <Link href="/account/">Upgrade to Pro</Link> to see all of them, plus the weekly email, phone &amp; email lookup and CSV.
+          Showing the top {rows.length} of {total ?? rows.length} leads. <Link href="/account/">Upgrade to Pro</Link> to see all of them, plus the daily or weekly lead email, phone &amp; email lookup and CSV.
         </div>
       )}
     </div>

@@ -1,10 +1,32 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { api, downloadCsv, parseCsv, toCsv, type Options, type PipelineEntry } from "@/lib/api";
+import { addressFromNote, buildIcs, downloadFile } from "@/lib/field";
 
 const CALL_LIST = "Call list";
-const EXPORT_COLS = ["name", "category", "stage", "next_follow_up", "last_contacted", "call_attempts", "note", "prospect_id"];
+const EXPORT_COLS = ["name", "category", "stage", "next_follow_up", "last_contacted", "call_attempts", "outcome",
+  "address", "phone", "note", "prospect_id"];
+
+/** At-the-door results: what to record and when to come back. */
+const VISITS: { label: string; days: number | null; stage?: (s: string) => string }[] = [
+  { label: "Not home", days: 2 },
+  { label: "Talked to owner", days: 3, stage: (s) => (s === "New lead" ? "Contacted" : s) },
+  { label: "Come back", days: 7, stage: (s) => (s === "New lead" ? "Contacted" : s) },
+  { label: "Not interested", days: null, stage: () => "Passed" },
+];
+
+/** Where a saved lead came from, by its id. */
+function sourceOf(id: string): string {
+  if (id.startsWith("permit-")) return "🏗️ Build-outs";
+  if (id.startsWith("abc-")) return "🍷 Liquor licenses";
+  if (id.startsWith("news-")) return "📰 News";
+  if (id.startsWith("osm-")) return "🗺️ New on the map";
+  if (/^(node|way|relation)\//.test(id)) return "🔎 Discover";
+  if (id.startsWith("import-")) return "📄 Imported";
+  return "Other";
+}
 
 /** YYYY-MM-DD in the rep's own time zone. */
 const localDate = (offsetDays = 0) => {
@@ -23,6 +45,7 @@ export default function Pipeline() {
   const [info, setInfo] = useState("");
   const [saving, setSaving] = useState<string>("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const movedRef = useRef<Set<string>>(new Set()); // leads whose address was edited: forget the old map spot
   const today = localDate();
 
   useEffect(() => {
@@ -52,18 +75,52 @@ export default function Pipeline() {
     setError("");
     try {
       const body: Record<string, unknown> = {
-        name: next.name, category: next.category, stage: next.stage, note: next.note,
-        next_follow_up: next.next_follow_up || null,
+        name: next.name, category: next.category, stage: next.stage, note: (next.note ?? "").slice(0, 4000),
+        next_follow_up: next.next_follow_up || null, outcome: next.outcome ?? "",
       };
       if ("call_attempts" in extra) body.call_attempts = next.call_attempts ?? 0;
       if ("last_contacted" in extra) body.last_contacted = next.last_contacted || null;
+      for (const k of ["address", "phone", "lat", "lon"] as const) if (k in extra) body[k] = next[k] ?? null;
+      if (movedRef.current.has(entry.prospect_id)) {
+        Object.assign(body, { address: (next.address ?? "").slice(0, 300) || null, lat: null, lon: null });
+        next.lat = next.lon = null;
+      }
+      // Win date for the stats: set when a lead becomes Won, cleared if it's moved back.
+      if (next.stage === "Won" && !next.won_at) body.won_at = next.won_at = today;
+      else if (next.stage !== "Won" && next.won_at) body.won_at = next.won_at = null;
       const saved = await api<PipelineEntry>(`/v1/pipeline/${encodeURIComponent(entry.prospect_id)}`, { method: "PUT", body });
+      movedRef.current.delete(entry.prospect_id);
       setEntries((prev) => (prev ?? []).map((e) => (e.prospect_id === saved.prospect_id ? { ...e, ...next, ...saved } : e)));
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setSaving("");
     }
+  }
+
+  const logVisit = (e: PipelineEntry, v: (typeof VISITS)[number]) =>
+    save(e, {
+      outcome: v.label,
+      last_contacted: today,
+      next_follow_up: v.days === null ? null : localDate(v.days),
+      stage: v.stage ? v.stage(e.stage) : e.stage,
+      note: `${today} · Visit: ${v.label}${e.note ? `\n${e.note}` : ""}`,
+    });
+
+  function exportCalendar() {
+    const open = (entries ?? []).filter((e) => e.next_follow_up && e.stage !== "Won" && e.stage !== "Passed");
+    if (!open.length) {
+      setInfo("No follow-up dates to add yet. Set a Next follow-up on a lead first.");
+      return;
+    }
+    downloadFile("firstknock-follow-ups.ics", buildIcs(open.map((e) => ({
+      id: e.prospect_id,
+      title: `Follow up: ${e.name || e.prospect_id}`,
+      date: e.next_follow_up! < today ? today : e.next_follow_up!, // overdue ones land on today
+      location: e.address || addressFromNote(e.note || ""),
+      description: [e.stage, e.phone && `Phone: ${e.phone}`, e.opener && `Opener: ${e.opener}`, e.note].filter(Boolean).join("\n"),
+    }))), "text/calendar");
+    setInfo(`Downloaded ${open.length} follow-up${open.length === 1 ? "" : "s"}. Open the file to add them to your calendar; download again after changes (Apple and Outlook update the same events).`);
   }
 
   const logCall = (e: PipelineEntry) =>
@@ -137,6 +194,8 @@ export default function Pipeline() {
             ))}
           </div>
 
+          <Results entries={entries} today={today} />
+
           {due.length > 0 && filter !== CALL_LIST && (
             <div className="panel call-list">
               <div className="row">
@@ -172,6 +231,9 @@ export default function Pipeline() {
             <span style={{ flex: 1 }} />
             <input ref={fileRef} type="file" accept=".csv,text/csv" hidden
               onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) importCsv(f); }} />
+            <Link className="button ghost" href="/route/">🧭 Plan a route</Link>
+            <button className="ghost" disabled={!entries.length} onClick={exportCalendar}
+              title="Download your follow-up dates for Google, Apple or Outlook Calendar">📅 Add to calendar</button>
             <button className="ghost" onClick={() => fileRef.current?.click()}>Import CSV</button>
             <button className="ghost" disabled={!entries.length}
               onClick={() => downloadCsv("pipeline.csv", toCsv(entries as unknown as Record<string, unknown>[], EXPORT_COLS))}>
@@ -191,6 +253,21 @@ export default function Pipeline() {
                     <span style={{ flex: 1 }} />
                     {isDue(e) && <span className={`tag ${late ? "overdue" : "today"}`}>{late ? "Overdue" : "Call today"}</span>}
                   </header>
+                  {(e.phone || e.address) && (
+                    <div className="row contact">
+                      {e.phone && <a href={`tel:${e.phone.replace(/[^\d+]/g, "")}`}>📞 {e.phone}</a>}
+                      {e.address && (
+                        <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${e.name} ${e.address}`)}`}
+                          target="_blank" rel="noopener noreferrer">📍 {e.address}</a>
+                      )}
+                    </div>
+                  )}
+                  {e.opener && (
+                    <details className="opener">
+                      <summary>What to say at the door</summary>
+                      “{e.opener}”
+                    </details>
+                  )}
                   <div className="row">
                     <label>
                       Stage
@@ -202,6 +279,11 @@ export default function Pipeline() {
                       Next follow-up
                       <input type="date" value={e.next_follow_up ?? ""} onChange={(ev) => update(e.prospect_id, { next_follow_up: ev.target.value || null })} />
                     </label>
+                    <label className="grow">
+                      Address
+                      <input value={e.address ?? ""} placeholder={addressFromNote(e.note || "") || "123 Main St, Palo Alto"}
+                        onChange={(ev) => { movedRef.current.add(e.prospect_id); update(e.prospect_id, { address: ev.target.value }); }} />
+                    </label>
                   </div>
                   <div className="row quick">
                     <button className="small ghost" onClick={() => save(e, { next_follow_up: localDate(1) })}>Tomorrow</button>
@@ -212,6 +294,15 @@ export default function Pipeline() {
                       {e.call_attempts ? `${e.call_attempts} call${e.call_attempts === 1 ? "" : "s"}` : "Not called yet"}
                       {e.last_contacted ? ` · last ${e.last_contacted}` : ""}
                     </span>
+                  </div>
+                  <div className="visit" role="group" aria-label="Log a door visit">
+                    <span className="muted">At the door:</span>
+                    {VISITS.map((v) => (
+                      <button key={v.label} className="small ghost" disabled={saving === e.prospect_id} onClick={() => logVisit(e, v)}>
+                        {v.label}
+                      </button>
+                    ))}
+                    {e.outcome && <span className="muted calls">Last: {e.outcome}</span>}
                   </div>
                   <textarea value={e.note ?? ""} onChange={(ev) => update(e.prospect_id, { note: ev.target.value })} aria-label="Notes" />
                   <div className="row">
@@ -227,5 +318,53 @@ export default function Pipeline() {
         </>
       )}
     </div>
+  );
+}
+
+/** Wins this month, win rate, calls per win and which lead sources turn into deals. */
+function Results({ entries, today }: { entries: PipelineEntry[]; today: string }) {
+  const won = entries.filter((e) => e.stage === "Won");
+  const passed = entries.filter((e) => e.stage === "Passed");
+  if (!won.length && !passed.length) return null;
+  const month = today.slice(0, 7);
+  const wonDate = (e: PipelineEntry) => e.won_at || (e.updated_at ?? "").slice(0, 10);
+  const thisMonth = won.filter((e) => wonDate(e).startsWith(month)).length;
+  const rate = Math.round((100 * won.length) / (won.length + passed.length));
+  const called = won.filter((e) => (e.call_attempts ?? 0) > 0);
+  const perWin = called.length ? (called.reduce((s, e) => s + (e.call_attempts ?? 0), 0) / called.length).toFixed(1) : "—";
+  const bySource = new Map<string, { saved: number; won: number; closed: number }>();
+  for (const e of entries) {
+    const k = sourceOf(e.prospect_id);
+    const row = bySource.get(k) ?? { saved: 0, won: 0, closed: 0 };
+    row.saved++;
+    if (e.stage === "Won") row.won++;
+    if (e.stage === "Won" || e.stage === "Passed") row.closed++;
+    bySource.set(k, row);
+  }
+  const sources = [...bySource.entries()].sort((a, b) => b[1].won - a[1].won || b[1].saved - a[1].saved);
+  return (
+    <details className="panel results">
+      <summary>
+        <b>Your results</b>
+        <span className="muted">{thisMonth} won this month · {rate}% win rate</span>
+      </summary>
+      <div className="stats">
+        <div className="stat"><b>{thisMonth}</b><span>Won this month</span></div>
+        <div className="stat"><b>{won.length}</b><span>Won all time</span></div>
+        <div className="stat"><b>{rate}%</b><span>Win rate (won ÷ closed)</span></div>
+        <div className="stat"><b>{perWin}</b><span>Calls per win</span></div>
+      </div>
+      <table className="mini">
+        <thead><tr><th>Lead source</th><th>Saved</th><th>Won</th><th>Win rate</th></tr></thead>
+        <tbody>
+          {sources.map(([k, v]) => (
+            <tr key={k}>
+              <td>{k}</td><td>{v.saved}</td><td>{v.won}</td>
+              <td>{v.closed ? `${Math.round((100 * v.won) / v.closed)}%` : "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
   );
 }

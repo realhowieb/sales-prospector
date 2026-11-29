@@ -1,6 +1,8 @@
 """Saved pipeline rows in Supabase `pipeline_entries`, scoped to the signed-in user."""
 from __future__ import annotations
 
+import time
+
 import requests
 from fastapi import HTTPException
 
@@ -10,6 +12,22 @@ from api.settings import Settings
 STAGES = ["New lead", "Contacted", "Qualified", "Won", "Passed"]
 FIELDS = ["prospect_id", "name", "category", "stage", "note", "next_follow_up", "last_contacted",
           "call_attempts", "outcome", "updated_at"]
+# Added by migrations/022_field_tools.sql. Until that's run, reads and writes quietly skip them.
+EXTRA_FIELDS = ["address", "phone", "lat", "lon", "won_at"]
+_extra_ok = {"ok": True, "checked": 0.0}
+
+
+def _use_extra() -> bool:
+    # After a failure, try the new columns again every 10 minutes (the migration may have been run).
+    return _extra_ok["ok"] or time.time() - _extra_ok["checked"] > 600
+
+
+def _missing_column(r) -> bool:
+    return r.status_code == 400 and ("column" in r.text.lower() or "PGRST204" in r.text)
+
+
+def _mark_extra(ok: bool) -> None:
+    _extra_ok.update(ok=ok, checked=time.time())
 
 
 def _headers(settings: Settings, extra: dict | None = None) -> dict:
@@ -31,9 +49,19 @@ def _check(r) -> None:
 
 
 def list_entries(settings: Settings, user: User) -> list[dict]:
-    r = requests.get(f"{settings.supabase_url}/rest/v1/pipeline_entries", headers=_headers(settings),
-                     params={"select": ",".join(FIELDS), "owner_user_id": f"eq.{user.id}",
-                             "order": "updated_at.desc"}, timeout=20)
+    def get(fields: list[str]):
+        return requests.get(f"{settings.supabase_url}/rest/v1/pipeline_entries", headers=_headers(settings),
+                            params={"select": ",".join(fields), "owner_user_id": f"eq.{user.id}",
+                                    "order": "updated_at.desc"}, timeout=20)
+
+    if _use_extra():
+        r = get(FIELDS + EXTRA_FIELDS)
+        if not _missing_column(r):
+            _mark_extra(True)
+            _check(r)
+            return r.json()
+        _mark_extra(False)
+    r = get(FIELDS)
     _check(r)
     return r.json()
 
@@ -51,15 +79,37 @@ def upsert_entry(settings: Settings, user: User, prospect_id: str, entry: dict) 
         "next_follow_up": entry.get("next_follow_up") or None,
         "outcome": entry.get("outcome", "")[:200],
     }
-    for key in ("last_contacted", "call_attempts"):  # only when sent, so other saves keep them
+    for key in ("last_contacted", "call_attempts", *EXTRA_FIELDS):  # only when sent, so other saves keep them
         if key in entry:
             row[key] = entry[key]
-    r = requests.post(f"{settings.supabase_url}/rest/v1/pipeline_entries",
-                      headers=_headers(settings, {"Prefer": "resolution=merge-duplicates,return=representation"}),
-                      params={"on_conflict": "owner_email,owner_key_hash,prospect_id"}, json=[row], timeout=20)
+
+    def post(body: dict):
+        return requests.post(f"{settings.supabase_url}/rest/v1/pipeline_entries",
+                             headers=_headers(settings, {"Prefer": "resolution=merge-duplicates,return=representation"}),
+                             params={"on_conflict": "owner_email,owner_key_hash,prospect_id"}, json=[body], timeout=20)
+
+    extra = [k for k in EXTRA_FIELDS if k in row]
+    if extra and not _use_extra():
+        row = {k: v for k, v in row.items() if k not in extra}
+    r = post(row)
+    if extra and _missing_column(r):
+        _mark_extra(False)
+        row = {k: v for k, v in row.items() if k not in extra}
+        r = post(row)
     _check(r)
     rows = r.json()
-    return {k: rows[0].get(k) for k in FIELDS} if rows else row
+    return {k: rows[0].get(k) for k in FIELDS + EXTRA_FIELDS if k in rows[0]} if rows else row
+
+
+def due_entries(settings: Settings, user_id: str, today: str) -> list[dict]:
+    """Saved leads with a follow-up on or before `today` (YYYY-MM-DD), soonest first, for the morning email."""
+    r = requests.get(f"{settings.supabase_url}/rest/v1/pipeline_entries", headers=_headers(settings),
+                     params={"select": "prospect_id,name,category,stage,next_follow_up,note,call_attempts",
+                             "owner_user_id": f"eq.{user_id}", "next_follow_up": f"lte.{today}",
+                             "stage": "not.in.(Won,Passed)", "order": "next_follow_up.asc", "limit": "50"},
+                     timeout=20)
+    _check(r)
+    return r.json()
 
 
 def delete_entry(settings: Settings, user: User, prospect_id: str) -> None:

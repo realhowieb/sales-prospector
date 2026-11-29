@@ -1,8 +1,10 @@
-name: Weekly lead email
+name: Lead email (daily + Monday weekly)
 
 on:
   schedule:
-    - cron: "0 15 * * 1"  # Mondays 15:00 UTC = 7 AM Pacific (8 AM during daylight time)
+    # Every day 14:00 UTC = 6 AM Pacific (7 AM during daylight time). The API sends morning-email
+    # subscribers every day and weekly subscribers on Mondays.
+    - cron: "0 14 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -22,7 +24,7 @@ jobs:
             sleep 15
           done
           exit 1
-      - name: Send this week's emails
+      - name: Send today's emails
         env:
           DIGEST_SECRET: ${{ secrets.DIGEST_SECRET }}
           DRY_RUN: ${{ inputs.dry_run || false }}

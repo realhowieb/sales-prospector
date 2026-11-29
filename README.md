@@ -36,7 +36,7 @@ to set aside for taxes. Leads marked **Won** in FirstKnock's pipeline show up in
 | Website (Next.js, static export) | `payday/` | static site · root `payday` · build `npm ci && npm run build` · publish `out` | payday.hsfinest.com |
 
 Setup:
-1. Supabase SQL Editor: run [`migrations/022_payday_commissions.sql`](migrations/022_payday_commissions.sql)
+1. Supabase SQL Editor: run [`migrations/023_payday_commissions.sql`](migrations/023_payday_commissions.sql)
    (also at the end of `supabase_setup.sql`).
 2. FirstKnock API on Render: add `https://payday.hsfinest.com` to `WEB_ORIGINS`.
 3. New Render static site from this repo as in the table, with the env vars in

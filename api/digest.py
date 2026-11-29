@@ -1,8 +1,10 @@
-"""Weekly email of leads a rep hasn't been sent yet.
+"""Lead email: new leads a rep hasn't been sent yet, plus their call list for the day.
 
-Each user keeps one row in Supabase `lead_digests` (territory, sources, on/off, and the keys of
-leads already emailed). Every Monday a scheduler calls POST /internal/digest/run; for each active
-row we gather the current leads, drop the ones already sent, email the rest, and remember them.
+Each user keeps one row in Supabase `lead_digests` (territory, sources, on/off, daily or weekly,
+whether to include the call list, and the keys of leads already emailed). Every morning a scheduler
+calls POST /internal/digest/run; daily rows are sent every day, weekly rows on Mondays. For each
+we gather the current leads, drop the ones already sent, add the follow-ups due today, email it and
+remember what was sent. A daily email with nothing new and no calls is skipped.
 """
 from __future__ import annotations
 
@@ -13,6 +15,7 @@ import ssl
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from typing import Callable
+from zoneinfo import ZoneInfo
 
 import requests
 from fastapi import HTTPException
@@ -29,7 +32,15 @@ SOURCES = {
 DEFAULT_TERRITORY = "Peninsula (Belmont → Mountain View)"
 PER_SECTION = 10       # leads shown per source in the email; the rest are on the site
 SEEN_CAP = 4000        # keys remembered per user
-RESEND_AFTER = timedelta(days=6)
+RESEND_AFTER = timedelta(days=6)        # weekly
+RESEND_DAILY_AFTER = timedelta(hours=20)
+FREQUENCIES = ("daily", "weekly")
+LOCAL_TZ = ZoneInfo("America/Los_Angeles")  # every territory is in California
+CALLS_SHOWN = 15
+
+
+def local_today(now: datetime) -> str:
+    return now.astimezone(LOCAL_TZ).date().isoformat()
 
 Loader = Callable[[tuple[str, ...]], list[dict]]
 
@@ -83,19 +94,54 @@ def _describe(source: str, row: dict) -> tuple[str, str, str]:
     return row.get("Business") or "New listing", detail, row.get("Map") or ""
 
 
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
 def build_email(territory: str, sections: dict[str, list[dict]], web_url: str,
-                totals: dict[str, int] | None = None) -> tuple[str, str, str]:
+                totals: dict[str, int] | None = None, calls: list[dict] | None = None,
+                frequency: str = "weekly", today: str = "") -> tuple[str, str, str]:
     """-> (subject, plain text, html)."""
     totals = totals or {s: len(rows) for s, rows in sections.items()}
+    calls = calls or []
     n = sum(totals.values())
-    subject = f"FirstKnock: {n} new lead{'s' if n != 1 else ''} this week" if n else "FirstKnock: no new leads this week"
+    daily = frequency == "daily"
+    period, since = ("today", "yesterday") if daily else ("this week", "last week")
+    bits = ([_plural(len(calls), "call") + " due"] if calls else []) + \
+           ([_plural(n, "new lead")] if n or not calls else [])
+    if n == 0 and not calls:
+        subject = f"FirstKnock: no new leads {period}"
+    else:
+        subject = "FirstKnock: " + ", ".join(bits) + ("" if calls and not n else f" {period}")
+    heading = "your morning list" if daily else "new this week"
     text = [f"New leads for {territory}", ""]
     parts = [f'<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:640px;color:#1d1d1f">'
-             f'<h2 style="margin:0 0 4px">🚪 FirstKnock — new this week</h2>'
+             f'<h2 style="margin:0 0 4px">🚪 FirstKnock — {heading}</h2>'
              f'<p style="margin:0 0 16px;color:#6e6e73">{html.escape(territory)}</p>']
+    if calls:
+        overdue = sum(1 for c in calls if today and str(c.get("next_follow_up") or "") < today)
+        label = f"📞 Call list ({len(calls)} due" + (f", {overdue} overdue)" if overdue else ")")
+        text += [label, ""]
+        parts.append(f'<h3 style="margin:20px 0 8px">{html.escape(label)}</h3>')
+        for c in calls[:CALLS_SHOWN]:
+            when = str(c.get("next_follow_up") or "")
+            late = bool(today and when < today)
+            tag = f"overdue since {when}" if late else "today"
+            name = str(c.get("name") or c.get("prospect_id") or "Lead")
+            detail = " · ".join(x for x in (tag, str(c.get("stage") or ""), str(c.get("category") or "")) if x)
+            text.append(f"- {name} — {detail}")
+            color = "#c0392b" if late else "#6e6e73"
+            parts.append(f'<div style="margin:0 0 8px"><b>{html.escape(name)}</b><br>'
+                         f'<span style="color:{color};font-size:14px">{html.escape(detail)}</span></div>')
+        if len(calls) > CALLS_SHOWN:
+            text.append(f"  …and {len(calls) - CALLS_SHOWN} more in My Pipeline")
+            parts.append(f'<p style="color:#6e6e73;font-size:14px">…and {len(calls) - CALLS_SHOWN} more in '
+                         f'<a href="{web_url}/pipeline/">My Pipeline</a>.</p>')
+        text.append(f"  Open your pipeline: {web_url}/pipeline/")
+        text.append("")
     if not n:
-        text.append("Nothing new since last week. We'll keep watching.")
-        parts.append("<p>Nothing new since last week. We'll keep watching.</p>")
+        text.append(f"No new leads since {since}. We'll keep watching.")
+        parts.append(f"<p>No new leads since {since}. We'll keep watching.</p>")
     for source, rows in sections.items():
         if not rows:
             continue
@@ -118,7 +164,8 @@ def build_email(territory: str, sections: dict[str, list[dict]], web_url: str,
     text += [f"Open FirstKnock: {web_url}", f"Change or stop these emails: {web_url}/alerts/"]
     parts.append(f'<p style="margin-top:24px"><a href="{web_url}" style="background:#d4572a;color:#fff;'
                  f'padding:10px 16px;border-radius:8px;text-decoration:none">Open FirstKnock</a></p>'
-                 f'<p style="color:#6e6e73;font-size:12px">You get this because you turned on the weekly email. '
+                 f'<p style="color:#6e6e73;font-size:12px">You get this because you turned on the '
+                 f'{"morning" if daily else "weekly"} email. '
                  f'<a href="{web_url}/alerts/">Change or stop it</a>.</p></div>')
     return subject, "\n".join(text), "".join(parts)
 
@@ -194,7 +241,12 @@ def _check(r) -> None:
         raise HTTPException(502, f"Database error ({r.status_code}). Try again.")
 
 
-PUBLIC = ("active", "territory", "sources", "last_sent_at")
+PUBLIC = ("active", "territory", "sources", "last_sent_at", "frequency", "include_calls")
+NEW_COLUMNS = ("frequency", "include_calls")  # migrations/022_field_tools.sql
+
+
+def _missing_column(r) -> bool:
+    return r.status_code == 400 and ("column" in r.text.lower() or "PGRST204" in r.text)
 
 
 def get_subscription(settings: Settings, user_id: str) -> dict | None:
@@ -206,13 +258,23 @@ def get_subscription(settings: Settings, user_id: str) -> dict | None:
 
 
 def save_subscription(settings: Settings, user_id: str, email: str, active: bool, territory: str,
-                      sources: list[str]) -> dict:
+                      sources: list[str], frequency: str = "weekly", include_calls: bool = True) -> dict:
     row = {"user_id": user_id, "email": email, "active": active, "territory": territory[:500],
            "sources": [s for s in sources if s in SOURCES],
+           "frequency": frequency if frequency in FREQUENCIES else "weekly", "include_calls": include_calls,
            "updated_at": datetime.now(timezone.utc).isoformat()}
-    r = requests.post(f"{settings.supabase_url}/rest/v1/lead_digests",
-                      headers=_headers(settings, {"Prefer": "resolution=merge-duplicates,return=representation"}),
-                      params={"on_conflict": "user_id"}, json=[row], timeout=20)
+
+    def post(body: dict):
+        return requests.post(f"{settings.supabase_url}/rest/v1/lead_digests",
+                             headers=_headers(settings, {"Prefer": "resolution=merge-duplicates,return=representation"}),
+                             params={"on_conflict": "user_id"}, json=[body], timeout=20)
+
+    r = post(row)
+    if _missing_column(r):  # before the migration: save what we can, still weekly
+        if row["frequency"] == "daily":
+            raise HTTPException(503, "The morning email needs a quick database update first "
+                                     "(migrations/022_field_tools.sql). Weekly still works.")
+        r = post({k: v for k, v in row.items() if k not in NEW_COLUMNS})
     _check(r)
     out = r.json()
     return out[0] if out else row
@@ -232,13 +294,31 @@ def user_profile(settings: Settings, user_id: str) -> tuple[str, bool]:
     return (trade if trade in trades.TRADES else trades.DEFAULT_TRADE), billing.is_pro(data.get("app_metadata"))
 
 
+def _sent_before(sub: dict, cutoff: datetime) -> bool:
+    last = sub.get("last_sent_at")
+    if not last:
+        return True
+    try:
+        return datetime.fromisoformat(str(last).replace("Z", "+00:00")) < cutoff
+    except ValueError:
+        return True
+
+
 def due_subscriptions(settings: Settings, now: datetime) -> list[dict]:
-    cutoff = (now - RESEND_AFTER).isoformat()
+    """Daily rows not sent in the last 20 hours; weekly rows on Mondays (Pacific) not sent in 6 days."""
+    cutoff = (now - RESEND_DAILY_AFTER).isoformat()
     r = requests.get(f"{settings.supabase_url}/rest/v1/lead_digests", headers=_headers(settings),
                      params={"active": "is.true", "select": "*",
                              "or": f"(last_sent_at.is.null,last_sent_at.lt.{cutoff})"}, timeout=30)
     _check(r)
-    return r.json()
+    monday = now.astimezone(LOCAL_TZ).weekday() == 0
+    due = []
+    for sub in r.json():
+        if sub.get("frequency") == "daily":
+            due.append(sub)
+        elif monday and _sent_before(sub, now - RESEND_AFTER):
+            due.append(sub)
+    return due
 
 
 def mark_sent(settings: Settings, user_id: str, seen: list[str], now: datetime) -> None:
@@ -251,9 +331,21 @@ def mark_sent(settings: Settings, user_id: str, seen: list[str], now: datetime) 
 # --------------------------------------------------------------------------- #
 # Runs
 # --------------------------------------------------------------------------- #
+def _calls(settings: Settings, sub: dict, today: str) -> list[dict]:
+    if sub.get("include_calls") is False:
+        return []
+    from api import pipeline  # local import keeps digest importable on its own
+
+    try:
+        return pipeline.due_entries(settings, sub["user_id"], today)
+    except Exception:  # noqa: BLE001 — the leads still go out without the call list
+        return []
+
+
 def run_all(settings: Settings, loaders: dict[str, Loader], parse_cities: Callable[[str], tuple[str, ...]],
             now: datetime | None = None, dry_run: bool = False) -> dict:
     now = now or datetime.now(timezone.utc)
+    today = local_today(now)
     report = {"sent": 0, "skipped": 0, "failed": 0, "errors": []}
     gathered: dict[tuple, tuple[dict, dict]] = {}  # territories shared by several reps are fetched once
     for sub in due_subscriptions(settings, now):
@@ -270,10 +362,15 @@ def run_all(settings: Settings, loaders: dict[str, Loader], parse_cities: Callab
                 continue
             seen = list(sub.get("seen") or [])
             sections, totals, new_keys = fresh(for_trade(found, trade), set(seen))
+            frequency = sub.get("frequency") or "weekly"
+            calls = _calls(settings, sub, today)
+            if frequency == "daily" and not new_keys and not calls:  # nothing worth an email today
+                report["skipped"] += 1
+                continue
             subject, text, body = build_email(sub.get("territory") or DEFAULT_TERRITORY, sections,
-                                              settings.web_url, totals)
+                                              settings.web_url, totals, calls, frequency, today)
             if errors:
-                text += "\n\n(Couldn't reach: " + ", ".join(SOURCES[s] for s in errors) + " — they'll be back next week.)"
+                text += "\n\n(Couldn't reach: " + ", ".join(SOURCES[s] for s in errors) + " — they'll be back next time.)"
             if not dry_run:
                 send_email(settings, sub["email"], subject, text, body)
                 mark_sent(settings, sub["user_id"], seen + new_keys, now)
@@ -285,10 +382,13 @@ def run_all(settings: Settings, loaders: dict[str, Loader], parse_cities: Callab
 
 
 def send_test(settings: Settings, email: str, territory: str, sources: list[str], loaders: dict[str, Loader],
-              parse_cities: Callable[[str], tuple[str, ...]], trade: str | None = None) -> dict:
+              parse_cities: Callable[[str], tuple[str, ...]], trade: str | None = None, user_id: str = "",
+              frequency: str = "weekly", include_calls: bool = True) -> dict:
     """Send what the email looks like right now (ignores and doesn't change 'already sent')."""
     found, errors = gather(parse_cities(territory), sources, loaders)
     sections, totals, _ = fresh(for_trade(found, trade), set())
-    subject, text, body = build_email(territory, sections, settings.web_url, totals)
+    today = local_today(datetime.now(timezone.utc))
+    calls = _calls(settings, {"user_id": user_id, "include_calls": include_calls}, today) if user_id else []
+    subject, text, body = build_email(territory, sections, settings.web_url, totals, calls, frequency, today)
     send_email(settings, email, "[Test] " + subject, text, body)
-    return {"sent_to": email, "leads": sum(totals.values()), "unavailable": sorted(errors)}
+    return {"sent_to": email, "leads": sum(totals.values()), "calls": len(calls), "unavailable": sorted(errors)}

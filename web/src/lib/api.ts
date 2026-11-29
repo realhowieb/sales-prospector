@@ -60,14 +60,29 @@ export type PipelineEntry = {
   next_follow_up: string | null;
   last_contacted?: string | null;
   call_attempts?: number | null;
+  outcome?: string | null;
   updated_at?: string;
+  // Saved once the database has the field-tools columns (migrations/022).
+  address?: string | null;
+  phone?: string | null;
+  lat?: number | null;
+  lon?: number | null;
+  won_at?: string | null;
+  opener?: string; // computed by the API for the rep's trade
 };
 
-export function addToPipeline(id: string, name: string, category: string, note: string) {
-  return api<PipelineEntry>(`/v1/pipeline/${encodeURIComponent(id)}`, {
-    method: "PUT",
-    body: { name, category, stage: "New lead", note },
-  });
+/** What a lead table hands to the pipeline. Location fields are optional and only sent when known. */
+export type NewLead = { name: string; category: string; note: string; address?: string; phone?: string; lat?: number | null; lon?: number | null };
+
+export function addToPipeline(id: string, lead: NewLead) {
+  const body: Record<string, unknown> = { name: lead.name, category: lead.category, stage: "New lead", note: lead.note };
+  if (lead.address) body.address = lead.address.slice(0, 300);
+  if (lead.phone) body.phone = lead.phone.slice(0, 60);
+  if (typeof lead.lat === "number" && typeof lead.lon === "number" && Number.isFinite(lead.lat) && Number.isFinite(lead.lon)) {
+    body.lat = lead.lat;
+    body.lon = lead.lon;
+  }
+  return api<PipelineEntry>(`/v1/pipeline/${encodeURIComponent(id)}`, { method: "PUT", body });
 }
 
 export function toCsv(rows: Record<string, unknown>[], cols: string[]): string {
