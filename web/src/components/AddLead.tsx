@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { api, ApiError, type PipelineEntry } from "@/lib/api";
-import { addressAt, localDate, shrinkPhoto, whereAmI } from "@/lib/field";
+import { addressAt, localDate, shrinkPhoto, whereAmIExactly } from "@/lib/field";
 
 type Card = { business: string; person: string; title: string; phone: string; email: string; website: string; address: string; hours: string; kind: string };
 const blank = (): Card => ({ business: "", person: "", title: "", phone: "", email: "", website: "", address: "", hours: "", kind: "" });
@@ -56,12 +56,12 @@ export default function AddLead({ onAdded, onClose }: { onAdded: (e: PipelineEnt
     setBusy("here");
     setMsg({ kind: "info", text: "Finding the address where you are…" });
     try {
-      const at = await whereAmI();
+      const at = await whereAmIExactly();
       setSpot(at);
       const where = await addressAt(at.lat, at.lon);
       const full = [where.address, where.city].filter(Boolean).join(", ");
       if (full) set("address", full);
-      setMsg(full ? { kind: "ok", text: `Address set to ${full}. Add the suite number if there is one.` }
+      setMsg(full ? { kind: "ok", text: `Address set to ${full}.${at.accuracy > 40 ? ` Your location is rough (about ${at.accuracy} m), so check it.` : ""} Add the suite number if there is one.` }
         : { kind: "info", text: "Got your location, but no street address for it. Type the address; the map spot is saved for your route." });
     } catch (err) {
       setMsg({ kind: "error", text: (err as Error).message });
