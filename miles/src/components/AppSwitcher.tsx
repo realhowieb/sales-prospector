@@ -5,9 +5,9 @@ import { ACCOUNTS_URL } from "@/lib/supabase";
 
 /**
  * The HS Finest app switcher: a grid button in the top bar that opens every HS Finest app. The apps share
- * one sign-in, so switching never asks to sign in again. Same component in FirstKnock, Payday, Crew and Miles.
+ * one sign-in, so switching never asks to sign in again. Same component in every HS Finest sales app.
  */
-type Key = "firstknock" | "payday" | "crew" | "miles" | "scanner" | "tollguard";
+type Key = "firstknock" | "payday" | "crew" | "miles" | "referrals" | "scanner" | "tollguard";
 const APPS: { key: Key; name: string; what: string; href: string; color: string; icon: React.ReactNode }[] = [
   { key: "firstknock", name: "FirstKnock", what: "Leads opening near you", href: "https://firstknock.hsfinest.com/today/", color: "#d4572a",
     icon: <><path d="M3 21h18" /><path d="M6 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17" /><path d="M14 12h.01" /></> },
@@ -17,6 +17,8 @@ const APPS: { key: Key; name: string; what: string; href: string; color: string;
     icon: <><path d="M8 21h8M12 17v4M7 4h10v4a5 5 0 0 1-10 0V4z" /><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4" /></> },
   { key: "miles", name: "Miles", what: "Miles & expenses", href: "https://miles.hsfinest.com/", color: "#c27c0e",
     icon: <><path d="M4 19 9 5M20 19 15 5M12 6v2M12 11v2M12 16v2" /></> },
+  { key: "referrals", name: "Referrals", what: "Customers send friends", href: "https://referrals.hsfinest.com/", color: "#c43a66",
+    icon: <><circle cx="8" cy="8" r="3" /><circle cx="17" cy="16" r="3" /><path d="M10.5 9.5 14.5 14" /><path d="M3 20c.6-2.6 2.6-4 5-4M21 9c-.6-2.6-2.6-4-5-4" /></> },
   { key: "scanner", name: "Stock Scanner", what: "Daily stock scans", href: "https://app.hsfinest.com/today", color: "#0e7a5a",
     icon: <><path d="M3 17l6-6 4 4 8-8" /><path d="M15 7h6v6" /></> },
   { key: "tollguard", name: "TollGuard", what: "Tolls and tickets", href: "https://accounts.hsfinest.com/tollguard/", color: "#1e4fa8",

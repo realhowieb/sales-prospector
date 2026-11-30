@@ -180,6 +180,10 @@ export default function Sales() {
                       <div className="actions">
                         {s.status === "pending" && <button className="small" onClick={() => setStatus(s, "paid")}>{payouts[s.id]?.length ? "All paid" : "Paid"}</button>}
                         {s.status === "paid" && <button className="small ghost" onClick={() => setStatus(s, "clawed_back")}>Clawback</button>}
+                        {(s.status === "paid" || s.status === "pending") && s.customer && (
+                          <a className="button small ghost" title="Send this customer a referral link (Referrals by HS Finest)"
+                            href={`https://referrals.hsfinest.com/?customer=${encodeURIComponent(s.customer)}`}>Ask for referrals</a>
+                        )}
                         <button className="small ghost" onClick={() => setEditing(s.id)}>Edit</button>
                         <button className="small ghost" onClick={() => remove(s)} aria-label="Delete">✕</button>
                       </div>
