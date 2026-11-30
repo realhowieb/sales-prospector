@@ -193,8 +193,31 @@ export default function Today() {
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
   };
   const cityCounts = useMemo(() => tally((i) => i.city), [all]); // eslint-disable-line react-hooks/exhaustive-deps
-  const categoryCounts = useMemo(() => tally((i) => i.category).slice(0, 25), [all]); // eslint-disable-line react-hooks/exhaustive-deps
+  const allCategories = useMemo(() => tally((i) => i.category), [all]); // eslint-disable-line react-hooks/exhaustive-deps
+  const categoryCounts = allCategories.filter(([c], n) => n < 25 || c === f.category);
   const active = (f.sources.length ? 1 : 0) + (f.cities.length ? 1 : 0) + (f.category ? 1 : 0) + (f.days ? 1 : 0) + (f.fit ? 1 : 0);
+
+  // Filters are remembered across territories: once this territory has loaded, drop cities and types it doesn't
+  // have, so a city picked in another territory can't silently hide everything here.
+  useEffect(() => {
+    if (loading.length || !all.length) return;
+    const cities = f.cities.filter((c) => cityCounts.some(([x]) => x === c));
+    const category = !f.category || allCategories.some(([x]) => x === f.category) ? f.category : "";
+    if (cities.length !== f.cities.length || category !== f.category) setFilter({ cities, category });
+  }, [all, loading.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** What's narrowing the list right now, each with a way to undo it. */
+  const chips: { label: string; clear: () => void }[] = [
+    ...f.sources.map((s) => ({ label: SOURCES.find((x) => x.id === s)?.label ?? s, clear: () => setFilter({ sources: f.sources.filter((x) => x !== s) }) })),
+    ...f.cities.map((c) => ({ label: c, clear: () => setFilter({ cities: f.cities.filter((x) => x !== c) }) })),
+    ...(f.category ? [{ label: f.category, clear: () => setFilter({ category: "" }) }] : []),
+    ...(f.days ? [{ label: WHEN.find((w) => w.v === f.days)?.label ?? `${f.days} days`, clear: () => setFilter({ days: 0 }) }] : []),
+    ...(f.fit ? [{ label: FIT.find((w) => w.v === f.fit)?.label ?? "Fit", clear: () => setFilter({ fit: 0 }) }] : []),
+    ...(onlyNew ? [{ label: "Only new", clear: () => setOnlyNew(false) }] : []),
+    ...(group !== "all" ? [{ label: GROUPS.find((g) => g.id === group)?.label ?? group, clear: () => setGroup("all") }] : []),
+    ...(f.q.trim() ? [{ label: `“${f.q.trim()}”`, clear: () => setF({ ...f, q: "" }) }] : []),
+  ];
+  const clearAll = () => { setFilter({ ...NO_FILTERS }); setGroup("all"); setOnlyNew(false); };
 
   function setFilter(next: Partial<Filters>) {
     const merged = { ...f, ...next };
@@ -351,8 +374,15 @@ export default function Today() {
         <button className={`ghost small${showFilters ? " on" : ""}`} onClick={() => setShowFilters(!showFilters)} aria-expanded={showFilters}>
           ⚙️ Filters{active ? ` (${active})` : ""}
         </button>
-        {active > 0 && <button className="ghost small" onClick={() => setFilter({ ...NO_FILTERS, q: f.q })}>Clear</button>}
+        {chips.length > 0 && <button className="ghost small" onClick={clearAll}>Clear all</button>}
       </div>
+      {chips.length > 0 && (
+        <div className="active-filters" aria-label="Active filters">
+          {chips.map((c) => (
+            <button key={c.label} className="chip on" onClick={c.clear} title="Remove this filter">{c.label} ✕</button>
+          ))}
+        </div>
+      )}
       {showFilters && (
         <div className="panel today-filters">
           <div className="tf-row">
@@ -498,7 +528,11 @@ export default function Today() {
         </div>
       )}
       {all.length > 0 && shown.length === 0 && (
-        <div className="notice info">No leads match these filters. <button className="small ghost" onClick={() => { setFilter({ ...NO_FILTERS }); setGroup("all"); setOnlyNew(false); }}>Clear filters</button></div>
+        <div className="notice info">
+          {onlyNew && newCount === 0 ? "Nothing new since you last looked." : "No leads match these filters."}
+          {chips.length > 0 && <> Showing only: {chips.map((c) => c.label).join(", ")}.</>}{" "}
+          <button className="small ghost" onClick={clearAll}>Show all {all.length}</button>
+        </div>
       )}
 
       {limited && !pro && (

@@ -278,11 +278,35 @@ test("Today: search, filters and Show more", async ({ page, context }) => {
   await expect(page.getByText("15 of 46 leads")).toBeVisible();
   await page.getByLabel("Fit for").selectOption("50");                      // fuel scored 30 here: nothing left
   await expect(page.getByText("No leads match these filters.")).toBeVisible();
-  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(page.locator(".active-filters")).toContainText("fuel ✕");
+  await page.getByRole("button", { name: "Clear all" }).click();
   await page.getByRole("button", { name: /^Cupertino/ }).click();
   await expect(page.getByText("22 of 46 leads")).toBeVisible();
   await expect(page.locator(".tg.opening b")).toHaveText("22");              // group counts follow the filters
   // Remembered next time.
   await page.reload();
   await expect(page.getByText("22 of 46 leads")).toBeVisible();
+});
+
+test("Today: a city filter saved in another territory doesn't hide this one's leads", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await context.addInitScript(() => {
+    localStorage.setItem("fk.today.filters", JSON.stringify({ sources: [], cities: ["Gilroy"], category: "", days: 0, fit: 0 }));
+    localStorage.setItem("fk.today.seen", JSON.stringify({ keys: ["k1", "k2", "k3"], at: "2026-11-29T15:00:00Z" }));
+  });
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+    "GET /v1/today": (_c, route) => {
+      const source = new URL(route.request().url()).searchParams.get("source")!;
+      return { source, count: (FEED[source] ?? []).length, items: FEED[source] ?? [], limited: false, covered: null };
+    },
+  });
+  await page.goto(`${FIRSTKNOCK}/today/`);
+  await expect(page.locator(".today-card")).toHaveCount(3);       // Gilroy isn't in this territory: dropped
+  await expect(page.locator(".active-filters")).toHaveCount(0);
+  await page.getByLabel("Only new").check();                      // nothing new: say so, and offer everything
+  await expect(page.getByText("Nothing new since you last looked.")).toBeVisible();
+  await page.getByRole("button", { name: "Show all 3" }).click();
+  await expect(page.locator(".today-card")).toHaveCount(3);
 });
