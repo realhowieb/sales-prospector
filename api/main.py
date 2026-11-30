@@ -246,7 +246,28 @@ def _new_on_map_rows(cities: tuple[str, ...], days: int) -> list[dict]:
         query = trigger_leads.osm_new_query(territory_bbox(cities), since)
         return trigger_leads.parse_new_on_map(overpass(query, trigger_leads.NEW_ON_MAP_MIRRORS), hide_chains=False)
 
-    return cached(("newmap", cities, days), 12 * 3600, compute)
+    return in_territory(cached(("newmap", cities, days), 12 * 3600, compute), cities)
+
+
+def in_territory(rows: list[dict], cities: tuple[str, ...]) -> list[dict]:
+    """Keep listings in the territory's own cities. The map search covers one rectangle around all of them, and
+    for a spread-out territory (East Bay) that rectangle crosses the water into other cities (the Peninsula).
+    A listing with a city must name one of ours; one without is kept if it sits inside one of our cities' boxes."""
+    names = {c.strip().lower() for c in cities}
+    boxes = [b for b in (city_bbox(c) for c in cities) if b]
+
+    def inside(r):
+        try:
+            lat, lon = float(r["lat"]), float(r["lon"])
+        except (KeyError, TypeError, ValueError):
+            return True  # no city and no position: nothing to rule it out on
+        return any(s <= lat <= n and w <= lon <= e for s, w, n, e in boxes)
+
+    def ours(r):
+        city = (r.get("City") or "").strip().lower()
+        return city in names if city else inside(r)
+
+    return [r for r in rows if ours(r)]
 
 
 def _news_rows(cities: tuple[str, ...], days: int) -> list[dict]:

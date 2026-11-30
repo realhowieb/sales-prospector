@@ -428,3 +428,5 @@ button.big { font-size: 1.05rem; padding: 12px 18px; }
 .tf-selects label { display: grid; gap: 4px; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
 .tf-count { font-size: 0.85rem; }
 @media (max-width: 720px) { .tf-row { grid-template-columns: 1fr; } .tf-label { padding-top: 0; } }
+.active-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.active-filters .chip { font-size: 0.8rem; }

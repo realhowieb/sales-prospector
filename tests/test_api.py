@@ -81,6 +81,15 @@ class ApiTests(unittest.TestCase):
             r = self.client.get("/v1/leads/new-on-map", params={"cities": "Palo Alto"})
         self.assertEqual([x["Business"] for x in r.json()["leads"]], ["Tanya's Hair Design"])
 
+    def test_new_on_map_keeps_the_territorys_own_cities(self):
+        # The East Bay's search rectangle crosses the water: Peninsula listings come back and are dropped.
+        rows = [{"Business": "Oakland Deli", "City": "Oakland", "lat": 37.80, "lon": -122.27},
+                {"Business": "Redwood Salon", "City": "Redwood City", "lat": 37.48, "lon": -122.23},
+                {"Business": "No City, In Berkeley", "City": "", "lat": 37.87, "lon": -122.27},
+                {"Business": "No City, In San Mateo", "City": "", "lat": 37.56, "lon": -122.32}]
+        kept = main.in_territory(rows, ("Oakland", "Berkeley", "Fremont"))
+        self.assertEqual([r["Business"] for r in kept], ["Oakland Deli", "No City, In Berkeley"])
+
     def test_discover_scores_prospects(self):
         els = [{"type": "node", "id": 9, "lat": 37.4, "lon": -122.1,
                 "tags": {"name": "Joe's Cafe", "amenity": "cafe", "phone": "650-555-0100",
