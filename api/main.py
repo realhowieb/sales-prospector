@@ -13,6 +13,8 @@ GET  /v1/leads/permits                commercial build-out / move-in permits (Pa
 GET  /v1/today?source=…&cities=…       the Today feed: leads sorted into Opening / Moving / Building out, with stage
 GET  /v1/near?lat&lon                  the cities around the rep (for "Near me")
 GET/POST /v1/spots · PUT/DELETE /v1/spots/{id} · POST /v1/spots/check · POST /v1/spots/read-sign   vacant spots
+Miles (miles.hsfinest.com): GET/POST /v1/miles/trips · PUT/DELETE /v1/miles/trips/{id} · same for /v1/miles/expenses
+  GET /v1/miles-summary?year · GET/PUT /v1/miles-settings · GET /v1/miles-route-suggestions · POST /v1/miles-read-receipt
 GET  /v1/discover                     businesses in an area by category, scored (lat/lon/radius_mi: around the rep)
 GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}   (a PUT with `visit` also records a door knock)
 GET  /v1/stats?days=28                 the rep's door knocks, answers and wins
@@ -60,6 +62,7 @@ from api import payday_alerts
 from api import today as today_mod
 from api import near as near_mod
 from api import spots as spots_mod
+from api import miles as miles_mod
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
 from api import cache
@@ -506,6 +509,120 @@ def spots_read_sign(body: SignPhoto, user: User = Depends(current_user)) -> dict
     out = spots_mod.read_sign(image, body.media_type)
     if not out:
         raise HTTPException(422, "Couldn't read a sign in that photo. Try a closer shot, or type the details.")
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Miles: business miles and expenses
+# --------------------------------------------------------------------------- #
+class MilesTrip(BaseModel):
+    trip_date: date | None = None
+    miles: float = Field(..., gt=0, le=2000)
+    purpose: str = Field("", max_length=200)
+    from_label: str | None = Field(None, max_length=120)
+    to_label: str | None = Field(None, max_length=120)
+    source: Literal["manual", "route"] = "manual"
+    source_ref: str | None = Field(None, max_length=80)
+
+
+class MilesExpense(BaseModel):
+    spent_on: date | None = None
+    amount: float = Field(..., gt=0, le=100_000)
+    category: str = "other"
+    vendor: str | None = Field(None, max_length=120)
+    note: str | None = Field(None, max_length=300)
+
+
+class MilesSettings(BaseModel):
+    rate_per_mile: float = Field(..., gt=0, le=5)
+
+
+MILES_TABLES = {"trips": ("miles_trips", miles_mod.clean_trip, MilesTrip), "expenses": ("miles_expenses", miles_mod.clean_expense, MilesExpense)}
+
+
+def _miles_limit(settings: Settings, user: User) -> None:
+    if not user.pro and miles_mod.count_since(settings, user, date.today().replace(day=1)) >= miles_mod.FREE_ENTRIES_PER_MONTH:
+        raise HTTPException(402, f"Free accounts can log {miles_mod.FREE_ENTRIES_PER_MONTH} trips and expenses a month. "
+                                 f"Upgrade to {billing.PLAN_NAME} for unlimited.")
+
+
+@app.get("/v1/miles/{kind}")
+def miles_list(kind: Literal["trips", "expenses"], year: int | None = Query(None, ge=2000, le=2100),
+               user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return {kind: miles_mod.list_rows(settings, user, MILES_TABLES[kind][0], year)}
+
+
+@app.post("/v1/miles/trips")
+def miles_add_trip(body: MilesTrip, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    _miles_limit(settings, user)
+    return miles_mod.create_row(settings, user, "miles_trips", miles_mod.clean_trip(body.model_dump()))
+
+
+@app.post("/v1/miles/expenses")
+def miles_add_expense(body: MilesExpense, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    _miles_limit(settings, user)
+    return miles_mod.create_row(settings, user, "miles_expenses", miles_mod.clean_expense(body.model_dump()))
+
+
+@app.put("/v1/miles/trips/{row_id}")
+def miles_edit_trip(row_id: int, body: MilesTrip, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return miles_mod.update_row(settings, user, "miles_trips", row_id, miles_mod.clean_trip(body.model_dump()))
+
+
+@app.put("/v1/miles/expenses/{row_id}")
+def miles_edit_expense(row_id: int, body: MilesExpense, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return miles_mod.update_row(settings, user, "miles_expenses", row_id, miles_mod.clean_expense(body.model_dump()))
+
+
+@app.delete("/v1/miles/{kind}/{row_id}")
+def miles_delete(kind: Literal["trips", "expenses"], row_id: int, user: User = Depends(current_user),
+                 settings: Settings = Depends(get_settings)) -> dict:
+    miles_mod.delete_row(settings, user, MILES_TABLES[kind][0], row_id)
+    return {"deleted": row_id}
+
+
+@app.get("/v1/miles-summary")
+def miles_summary(year: int | None = Query(None, ge=2000, le=2100), today: date | None = None,
+                  user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    day = local_today(today)
+    y = year or day.year
+    return miles_mod.summary(miles_mod.list_rows(settings, user, "miles_trips", y), miles_mod.list_rows(settings, user, "miles_expenses", y),
+                             y, miles_mod.get_rate(settings, user), day)
+
+
+@app.get("/v1/miles-settings")
+def miles_settings_get(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return {"rate_per_mile": miles_mod.get_rate(settings, user), "categories": miles_mod.CATEGORIES}
+
+
+@app.put("/v1/miles-settings")
+def miles_settings_put(body: MilesSettings, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return {"rate_per_mile": miles_mod.set_rate(settings, user, body.rate_per_mile)}
+
+
+@app.get("/v1/miles-route-suggestions")
+def miles_route_suggestions(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    """Days you checked off stops on a saved knock route, as trips to confirm (estimated miles)."""
+    logged = {t["source_ref"] for t in miles_mod.list_rows(settings, user, "miles_trips") if t.get("source_ref")}
+    return {"suggestions": miles_mod.route_suggestions(miles_mod.saved_routes_full(settings, user), logged)[:30]}
+
+
+@app.post("/v1/miles-read-receipt")
+def miles_read_receipt(body: SignPhoto, user: User = Depends(current_user)) -> dict:
+    """Read the vendor, total, date and category off a receipt photo. The photo isn't kept."""
+    billing.require_pro(user.pro, "Receipt reading")
+    if not spots_mod.ai_available():
+        raise HTTPException(503, "Reading receipts isn't turned on for this server. Type the amount instead.")
+    limits.limit(f"receipt:{user.id}", 60, 3600, "That's a lot of receipts for one hour. Type the details, or try again later.")
+    try:
+        image = base64.b64decode(body.image.split(",", 1)[-1], validate=True)
+    except ValueError as exc:
+        raise HTTPException(422, "That photo didn't come through. Try again.") from exc
+    if len(image) > 5_000_000:
+        raise HTTPException(422, "That photo is too big. Try again (the app shrinks it first).")
+    out = miles_mod.read_receipt(image, body.media_type)
+    if not out:
+        raise HTTPException(422, "Couldn't read a receipt in that photo. Try a closer, flatter shot, or type the amount.")
     return out
 
 

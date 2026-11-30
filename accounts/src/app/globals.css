@@ -5,6 +5,7 @@
   --tg: #1e4fa8; --tg-soft: #e4ecfa;
   --pd: #1f7a4d; --pd-soft: #e2f2e9;
   --cw: #2f5bd3; --cw-soft: #e5ecfc;
+  --mi: #b4650b; --mi-soft: #fbefdc;
   --bg: #f6f6f3;
   --panel: #ffffff;
   --text: #15171b;
@@ -27,6 +28,7 @@
     --tg: #8fb2f5; --tg-soft: #18264a;
     --pd: #5fd197; --pd-soft: #15301f;
     --cw: #8aa8ff; --cw-soft: #1a2547;
+    --mi: #f2b14a; --mi-soft: #33240d;
     --bg: #111412;
     --panel: #191d1b;
     --text: #e8ece9;
@@ -219,3 +221,6 @@ button.primary { min-height: 48px; font-size: 1rem; }
 @keyframes hsf-twinkle { 0%, 100% { transform: scale(1) rotate(0); } 50% { transform: scale(1.35) rotate(45deg); } }
 @media (prefers-reduced-motion: reduce) { .hsf-loading-mark, .hsf-spark { animation: none !important; } }
 @media (max-width: 420px) { .top-link { display: none; } }
+.app-icon.miles { background: var(--mi-soft); color: var(--mi); }
+.promo.miles { border-color: color-mix(in srgb, var(--mi) 35%, var(--line)); background: linear-gradient(135deg, var(--mi-soft), var(--panel) 70%); }
+.promo.miles .promo-tag, .promo.miles .promo-cta { color: var(--mi); }

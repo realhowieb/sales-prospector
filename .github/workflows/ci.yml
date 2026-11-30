@@ -88,8 +88,24 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm run build
 
+  miles:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: miles
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: miles/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
+
   e2e:
-    # Clicks through the main flows of the FirstKnock, Payday and Crew websites in a real browser, against a fake API.
+    # Clicks through the main flows of the FirstKnock, Payday, Crew and Miles websites in a real browser, against a fake API.
     runs-on: ubuntu-latest
     env:
       NEXT_PUBLIC_SUPABASE_URL: https://e2e.supabase.co
@@ -102,12 +118,13 @@ jobs:
       - name: Build FirstKnock
         working-directory: web
         run: npm ci && npm run build
-      - name: Build Payday and Crew
+      - name: Build Payday, Crew and Miles
         env:
           NEXT_PUBLIC_ACCOUNTS_URL: https://accounts.hsfinest.com
         run: |
           (cd payday && npm ci && npm run build)
           (cd crew && npm ci && npm run build)
+          (cd miles && npm ci && npm run build)
       - name: Install Playwright
         working-directory: e2e
         run: npm ci && npx playwright install --with-deps chromium

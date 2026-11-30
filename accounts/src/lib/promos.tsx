@@ -56,6 +56,12 @@ export const PROMOS: Promo[] = [
     cta: "Open Payday", href: "https://payday.hsfinest.com/",
   },
   {
+    id: "miles", app: "miles", tag: "New: Miles", notFor: "miles",
+    title: "Driving all day? Those miles are money",
+    body: "Log business miles (straight from your FirstKnock routes) and expenses, and see what they take off your tax bill.",
+    cta: "Try Miles", href: "https://miles.hsfinest.com/",
+  },
+  {
     id: "sales-pro-trial", app: "firstknock", tag: "Free for 7 days", notFor: "scanner",
     title: "HS Finest Sales Pro",
     body: "Every lead, phone and email lookups, unlimited saved routes and Payday sales. One plan for FirstKnock, Payday and Crew.",

@@ -106,6 +106,25 @@ Setup:
    signs in only through accounts.hsfinest.com). Custom domain `payday.hsfinest.com`.
 4. Redeploy accounts.hsfinest.com so its app list shows Payday.
 
+## Miles (miles.hsfinest.com): business miles and expenses
+
+*Miles by HS Finest* is a mileage and expense log for reps who drive for work, and what it's worth at tax time.
+- **Trips:** date, miles and business purpose (the IRS asks for it). Days you checked off stops on a saved
+  FirstKnock knock route show up as trips to confirm, with estimated miles (straight line between stops x 1.25).
+- **Expenses:** gas, tolls, meals, supplies, phone, car upkeep. Sales Pro reads a receipt photo with Claude
+  (`ANTHROPIC_API_KEY`); the photo isn't kept.
+- **This year:** miles x your per-mile rate (you set it; it starts at $0.70) plus expenses, by month; CSV export of
+  trips and expenses. Payday's tax panel shows the year's write-offs from Miles.
+- Free: 30 trips and expenses a month; HS Finest Sales Pro: unlimited + receipt reading.
+
+| Part | Folder | Render |
+|---|---|---|
+| API | `api/miles.py`, routes `/v1/miles/*`, `/v1/miles-*` in `api/main.py` | the FirstKnock API |
+| Website | `miles/` | static site · build `cd miles && npm ci && npm run build` · publish `miles/out` |
+
+Setup: run [`migrations/033_miles.sql`](migrations/033_miles.sql); add `https://miles.hsfinest.com` to the API's
+`WEB_ORIGINS`; the static site needs the same env vars as Payday (see `miles/.env.example`).
+
 ## Checks
 
 - `pytest` runs the API and core logic tests.
