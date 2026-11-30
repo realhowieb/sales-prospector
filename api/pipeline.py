@@ -1,6 +1,7 @@
 """Saved pipeline rows in Supabase `pipeline_entries`, scoped to the signed-in user."""
 from __future__ import annotations
 
+import logging
 import time
 
 import requests
@@ -27,6 +28,9 @@ def _missing_column(r) -> bool:
 
 
 def _mark_extra(ok: bool) -> None:
+    if not ok:
+        # Loud, not quiet: without these columns a lead's address and phone are dropped (migrations/022_field_tools.sql).
+        logging.getLogger("pipeline").error("pipeline_entries is missing address/phone/lat/lon/won_at: run migrations/022_field_tools.sql")
     _extra_ok.update(ok=ok, checked=time.time())
 
 
