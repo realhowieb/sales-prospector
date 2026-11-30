@@ -62,6 +62,12 @@ export const PROMOS: Promo[] = [
     cta: "Try Miles", href: "https://miles.hsfinest.com/",
   },
   {
+    id: "referrals", app: "referrals", tag: "New: Referrals", notFor: "referrals",
+    title: "Your best leads come from happy customers",
+    body: "Send each customer a referral link. Their friends leave their details and land straight in your FirstKnock pipeline.",
+    cta: "Try Referrals", href: "https://referrals.hsfinest.com/",
+  },
+  {
     id: "sales-pro-trial", app: "firstknock", tag: "Free for 7 days", notFor: "scanner",
     title: "HS Finest Sales Pro",
     body: "Every lead, phone and email lookups, unlimited saved routes and Payday sales. One plan for FirstKnock, Payday and Crew.",

@@ -27,6 +27,9 @@ PERSONAL_TABLES = [
     ("miles_trips", "owner_user_id"),
     ("miles_expenses", "owner_user_id"),
     ("miles_settings", "user_id"),
+    ("referrals", "owner_user_id"),            # a link's referrals, before the link
+    ("referrers", "owner_user_id"),
+    ("referral_profiles", "user_id"),
     ("payday_settings", "user_id"),
     ("lead_digests", "user_id"),
     ("crew_members", "user_id"),

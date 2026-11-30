@@ -6,6 +6,7 @@
   --pd: #1f7a4d; --pd-soft: #e2f2e9;
   --cw: #2f5bd3; --cw-soft: #e5ecfc;
   --mi: #b4650b; --mi-soft: #fbefdc;
+  --rf: #be2d5c; --rf-soft: #fde7ee;
   --bg: #f6f6f3;
   --panel: #ffffff;
   --text: #15171b;
@@ -29,6 +30,7 @@
     --pd: #5fd197; --pd-soft: #15301f;
     --cw: #8aa8ff; --cw-soft: #1a2547;
     --mi: #f2b14a; --mi-soft: #33240d;
+    --rf: #ff8fb0; --rf-soft: #3a1724;
     --bg: #111412;
     --panel: #191d1b;
     --text: #e8ece9;
@@ -224,3 +226,6 @@ button.primary { min-height: 48px; font-size: 1rem; }
 .app-icon.miles { background: var(--mi-soft); color: var(--mi); }
 .promo.miles { border-color: color-mix(in srgb, var(--mi) 35%, var(--line)); background: linear-gradient(135deg, var(--mi-soft), var(--panel) 70%); }
 .promo.miles .promo-tag, .promo.miles .promo-cta { color: var(--mi); }
+.app-icon.referrals { background: var(--rf-soft); color: var(--rf); }
+.promo.referrals { border-color: color-mix(in srgb, var(--rf) 35%, var(--line)); background: linear-gradient(135deg, var(--rf-soft), var(--panel) 70%); }
+.promo.referrals .promo-tag, .promo.referrals .promo-cta { color: var(--rf); }

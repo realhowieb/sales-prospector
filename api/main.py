@@ -15,6 +15,9 @@ GET  /v1/near?lat&lon                  the cities around the rep (for "Near me")
 GET/POST /v1/spots · PUT/DELETE /v1/spots/{id} · POST /v1/spots/check · POST /v1/spots/read-sign   vacant spots
 Miles (miles.hsfinest.com): GET/POST /v1/miles/trips · PUT/DELETE /v1/miles/trips/{id} · same for /v1/miles/expenses
   GET /v1/miles-summary?year · GET/PUT /v1/miles-settings · GET /v1/miles-route-suggestions · POST /v1/miles-read-receipt
+Referrals (referrals.hsfinest.com): GET/POST /v1/referrers · PUT /v1/referrers/{id} · GET /v1/referrals
+  PUT /v1/referrals/{id}/reward · GET/PUT /v1/referral-profile
+  GET/POST /v1/public/referral/{code}   (no sign-in: the page a customer's friend fills in)
 GET  /v1/discover                     businesses in an area by category, scored (lat/lon/radius_mi: around the rep)
 GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}   (a PUT with `visit` also records a door knock)
 GET  /v1/stats?days=28                 the rep's door knocks, answers and wins
@@ -63,6 +66,7 @@ from api import today as today_mod
 from api import near as near_mod
 from api import spots as spots_mod
 from api import miles as miles_mod
+from api import referrals as ref_mod
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
 from api import cache
@@ -624,6 +628,94 @@ def miles_read_receipt(body: SignPhoto, user: User = Depends(current_user)) -> d
     if not out:
         raise HTTPException(422, "Couldn't read a receipt in that photo. Try a closer, flatter shot, or type the amount.")
     return out
+
+
+# --------------------------------------------------------------------------- #
+# Referrals: customers send friends; each friend lands in the rep's pipeline
+# --------------------------------------------------------------------------- #
+class ReferrerIn(BaseModel):
+    customer_name: str = Field("", max_length=120)
+    customer_contact: str | None = Field(None, max_length=120)
+    reward: str | None = Field(None, max_length=120)
+    note: str | None = Field(None, max_length=300)
+    active: bool = True
+
+
+class ReferralReward(BaseModel):
+    reward_status: Literal["none", "owed", "paid"]
+
+
+class ReferralProfile(BaseModel):
+    display_name: str = Field("", max_length=80)
+    company: str = Field("", max_length=80)
+    blurb: str = Field("", max_length=300)
+
+
+class ReferralSubmission(BaseModel):
+    name: str = Field("", max_length=120)
+    phone: str | None = Field(None, max_length=40)
+    email: str | None = Field(None, max_length=160)
+    address: str | None = Field(None, max_length=200)
+    note: str | None = Field(None, max_length=500)
+    consent: bool = False
+    website: str | None = Field(None, max_length=200)   # left empty by people; bots fill it in
+
+
+def _client_ip(request: Request) -> str:
+    return (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (request.client.host if request.client else "?")
+
+
+@app.get("/v1/referrers")
+def referrers_list(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    referrers = ref_mod.list_referrers(settings, user)
+    stages = {e["prospect_id"]: e.get("stage") for e in pipe.list_entries(settings, user)}
+    referrals = ref_mod.progress(ref_mod.list_referrals(settings, user), stages)
+    return {"referrers": referrers, "referrals": referrals, "profile": ref_mod.get_profile(settings, user.id),
+            "free_active_links": ref_mod.FREE_ACTIVE_LINKS}
+
+
+@app.post("/v1/referrers")
+def referrers_create(body: ReferrerIn, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    if not user.pro and sum(1 for r in ref_mod.list_referrers(settings, user) if r.get("active")) >= ref_mod.FREE_ACTIVE_LINKS:
+        raise HTTPException(402, f"Free accounts can have {ref_mod.FREE_ACTIVE_LINKS} referral links on at a time. Turn one off, "
+                                 f"or upgrade to {billing.PLAN_NAME} for unlimited.")
+    return ref_mod.create_referrer(settings, user, ref_mod.clean_referrer(body.model_dump()))
+
+
+@app.put("/v1/referrers/{referrer_id}")
+def referrers_update(referrer_id: int, body: ReferrerIn, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return ref_mod.update_referrer(settings, user, referrer_id, ref_mod.clean_referrer(body.model_dump()))
+
+
+@app.put("/v1/referrals/{referral_id}/reward")
+def referrals_reward(referral_id: int, body: ReferralReward, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return ref_mod.set_reward(settings, user, referral_id, body.reward_status)
+
+
+@app.get("/v1/referral-profile")
+def referral_profile_get(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return ref_mod.get_profile(settings, user.id)
+
+
+@app.put("/v1/referral-profile")
+def referral_profile_put(body: ReferralProfile, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return ref_mod.save_profile(settings, user, body.model_dump())
+
+
+@app.get("/v1/public/referral/{code}")
+def referral_public_page(code: str, request: Request, settings: Settings = Depends(get_settings)) -> dict:
+    """What a customer's friend sees: the customer's first name and the rep's name and company. No sign-in."""
+    limits.limit(f"ref-view:{_client_ip(request)}", 120, 3600, "Too many requests. Try again later.")
+    return ref_mod.public_page(settings, code)
+
+
+@app.post("/v1/public/referral/{code}")
+def referral_public_submit(code: str, body: ReferralSubmission, request: Request, settings: Settings = Depends(get_settings)) -> dict:
+    """A friend leaves their details: they become a referral and a lead in the rep's pipeline. No sign-in."""
+    ip = _client_ip(request)
+    limits.limit(f"ref-send:{ip}", 10, 3600, "You've sent a lot of these. Try again later.")
+    limits.limit(f"ref-code:{code}", 50, 86400, "This referral link has had a lot of sign-ups today. Try again tomorrow.")
+    return ref_mod.submit(settings, code, body.model_dump())
 
 
 @app.get("/v1/near")

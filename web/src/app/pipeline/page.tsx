@@ -305,6 +305,10 @@ export default function Pipeline() {
                         💵 Log in Payday
                       </button>
                     )}
+                    {e.stage === "Won" && (
+                      <a className="button ghost" href={`https://referrals.hsfinest.com/?customer=${encodeURIComponent(e.name || "")}&contact=${encodeURIComponent(e.phone || "")}`}
+                        title="Send this customer a referral link (Referrals by HS Finest)">🤝 Ask for referrals</a>
+                    )}
                     <span style={{ flex: 1 }} />
                     <button className="ghost" onClick={() => remove(e.prospect_id)}>Remove</button>
                   </div>

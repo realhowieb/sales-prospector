@@ -125,6 +125,17 @@ Setup:
 Setup: run [`migrations/033_miles.sql`](migrations/033_miles.sql); add `https://miles.hsfinest.com` to the API's
 `WEB_ORIGINS`; the static site needs the same env vars as Payday (see `miles/.env.example`).
 
+## Referrals (referrals.hsfinest.com): customers send friends
+
+*Referrals by HS Finest*: after a sale the rep makes a referral link for the customer (from Referrals, or "Ask for
+referrals" on a Payday sale or a Won FirstKnock lead) and texts or emails it. A friend opens
+`referrals.hsfinest.com/r/?c=CODE` (no sign-in), sees "<customer's first name> recommends <rep> at <company>", and
+leaves their details; they become a lead in the rep's FirstKnock pipeline (`ref-<id>`, due today). A reward the rep
+promised shows as owed once that lead is Won, until it's marked paid. Free: 3 links on at a time; Sales Pro:
+unlimited. API: `api/referrals.py` (public routes rate-limited per address and per link, with a honeypot field).
+Setup: run [`migrations/034_referrals.sql`](migrations/034_referrals.sql); add `https://referrals.hsfinest.com` to
+`WEB_ORIGINS`; Render static site `cd referrals && npm ci && npm run build`, publish `referrals/out`.
+
 ## Checks
 
 - `pytest` runs the API and core logic tests.
