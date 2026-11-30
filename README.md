@@ -54,6 +54,15 @@ stage and an estimated opening window, from the public records:
 **Nearest first** sorts the feed by distance. "Show on map" places them; "Route the closest 5" finds the five nearest to where the rep is standing and opens
 them as a knock route. API: `GET /v1/today?source=permits|licenses|news|map&cities=…` (`api/today.py`).
 
+### Spots (firstknock.hsfinest.com/spots/)
+Vacant and for-lease buildings the rep passes. **📍 Spot a vacancy here** takes the phone's location and street
+address; the rep picks For lease / Vacant / Coming soon / Under construction and adds the leasing broker
+from the sign: typed, or read off a photo by Claude when `ANTHROPIC_API_KEY` is set on the API (the photo is
+sent once to be read and never stored). Every morning (the daily email job) and whenever the rep opens Spots,
+`api/spots.py` checks each watched address against building permits, liquor licenses, new map listings and
+news; a hit moves the spot to **Tenant found**, emails the rep, and shows a banner on Today. Needs
+[`migrations/032_spots.sql`](migrations/032_spots.sql).
+
 ## Payday (payday.hsfinest.com): commission tracker
 
 *Payday by HS Finest* tracks a door-to-door rep's commissions from close to check: every sale, what's

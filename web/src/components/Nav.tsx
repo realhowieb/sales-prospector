@@ -11,6 +11,7 @@ const LINKS = [
   { href: "/today/", label: "Today" },
   { href: "/", label: "Trigger Leads" },
   { href: "/discover/", label: "Discover" },
+  { href: "/spots/", label: "Spots" },
   { href: "/pipeline/", label: "My Pipeline" },
   { href: "/route/", label: "Route" },
   { href: "/alerts/", label: "Lead email" },

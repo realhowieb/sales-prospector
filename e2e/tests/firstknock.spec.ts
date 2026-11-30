@@ -208,3 +208,45 @@ test("Near me: Today uses the cities around the rep", async ({ page, context }) 
   await expect.poll(() => asked.at(-1)).toBe("Palo Alto, Menlo Park");
   await expect(page.getByLabel("Territory")).toContainText("Near me (Palo Alto, Menlo Park)");
 });
+
+test("Spots: log a for-lease building from the sidewalk, read the sign, see a tenant show up", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 37.4443, longitude: -122.1598 });
+  await page.route("https://nominatim.openstreetmap.org/**", (route) => route.fulfill({
+    status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify({ address: { house_number: "101", road: "University Avenue", city: "Palo Alto" } }),
+  }));
+  const spots: Record<string, unknown>[] = [];
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+    "GET /v1/spots": () => ({ spots, sign_reader: true, kinds: {} }),
+    "POST /v1/spots/check": () => ({ new: [] }),
+    "POST /v1/spots/read-sign": () => ({ broker_name: "Dana Kim", broker_company: "Cornish & Carey", broker_phone: "650-555-0100",
+      broker_email: "", note: "2,400 sf", kind: "for_lease" }),
+    "POST /v1/spots": (c) => {
+      spots.push({ ...(c.body as object), id: 1, status: "tenant_found", created_at: "2026-11-30T18:00:00Z",
+        matches: [{ key: "permit:9", source: "Building permit", title: "Verve Coffee", detail: "Build-out (TI) · Plan Check", date: "2026-11-30",
+          link: "", found_on: new Date().toLocaleDateString("en-CA") }] });
+      return spots[0];
+    },
+  });
+  await page.goto(`${FIRSTKNOCK}/spots/`);
+  await page.getByRole("button", { name: "📍 Spot a vacancy here" }).click();
+  await expect(page.getByLabel("Address")).toHaveValue("101 University Avenue");
+  await expect(page.getByLabel("City")).toHaveValue("Palo Alto");
+  // A tiny real JPEG so the browser can shrink it.
+  const jpeg = Buffer.from("/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=", "base64");
+  await page.getByLabel("Photo of the sign").setInputFiles({ name: "sign.jpg", mimeType: "image/jpeg", buffer: jpeg });
+  await expect(page.getByLabel("Phone")).toHaveValue("650-555-0100");
+  await expect(page.getByLabel("Broker / agent")).toHaveValue("Dana Kim");
+  await page.getByRole("button", { name: "Save spot" }).click();
+  await expect(page.getByText(/Spot saved/)).toBeVisible();
+  expect(calls.find((c) => c.method === "POST" && c.path === "/v1/spots")!.body).toMatchObject({
+    address: "101 University Avenue", city: "Palo Alto", broker_phone: "650-555-0100", lat: 37.4443, kind: "for_lease" });
+  await page.getByRole("tab", { name: /Tenant found/ }).click();
+  const card = page.locator(".spot-card");
+  await expect(card).toContainText("Building permit: Verve Coffee");
+  await expect(card.getByRole("link", { name: "📞 Call 650-555-0100" })).toHaveAttribute("href", "tel:650-555-0100");
+});

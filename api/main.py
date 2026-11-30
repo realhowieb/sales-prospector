@@ -12,6 +12,7 @@ GET  /v1/leads/new-on-map             businesses newly added to OpenStreetMap
 GET  /v1/leads/permits                commercial build-out / move-in permits (Palo Alto so far)
 GET  /v1/today?source=…&cities=…       the Today feed: leads sorted into Opening / Moving / Building out, with stage
 GET  /v1/near?lat&lon                  the cities around the rep (for "Near me")
+GET/POST /v1/spots · PUT/DELETE /v1/spots/{id} · POST /v1/spots/check · POST /v1/spots/read-sign   vacant spots
 GET  /v1/discover                     businesses in an area by category, scored (lat/lon/radius_mi: around the rep)
 GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}   (a PUT with `visit` also records a door knock)
 GET  /v1/stats?days=28                 the rep's door knocks, answers and wins
@@ -33,6 +34,7 @@ OpenAPI docs at /docs.
 """
 from __future__ import annotations
 
+import base64
 import threading
 from typing import Literal
 import time
@@ -57,6 +59,7 @@ from api import payday_rules as prules
 from api import payday_alerts
 from api import today as today_mod
 from api import near as near_mod
+from api import spots as spots_mod
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
 from api import cache
@@ -411,6 +414,80 @@ def today_feed(source: Literal["permits", "licenses", "news", "map"], cities: tu
     return {"source": source, "count": len(items), "items": shown, "limited": limited, "covered": covered}
 
 
+# --------------------------------------------------------------------------- #
+# Spots: vacant / for-lease buildings the rep is watching
+# --------------------------------------------------------------------------- #
+class SpotIn(BaseModel):
+    address: str | None = Field(None, max_length=300)
+    city: str | None = Field(None, max_length=120)
+    lat: float | None = Field(None, ge=-90, le=90)
+    lon: float | None = Field(None, ge=-180, le=180)
+    kind: str = "for_lease"
+    note: str | None = Field(None, max_length=300)
+    broker_name: str | None = Field(None, max_length=120)
+    broker_company: str | None = Field(None, max_length=120)
+    broker_phone: str | None = Field(None, max_length=60)
+    broker_email: str | None = Field(None, max_length=120)
+    status: str | None = None
+
+
+class SignPhoto(BaseModel):
+    image: str = Field(..., max_length=7_000_000)  # base64; the website shrinks photos to ~1600 px first
+    media_type: Literal["image/jpeg", "image/png", "image/webp"] = "image/jpeg"
+
+
+# The same loaders as the Today feed: a year of permits, so a spot logged months ago still matches.
+SPOT_LOADERS = {"permits": lambda c: TODAY_LOADERS["permits"](c), "licenses": lambda c: TODAY_LOADERS["licenses"](c),
+                "map": lambda c: TODAY_LOADERS["map"](c), "news": lambda c: TODAY_LOADERS["news"](c)}
+
+
+@app.get("/v1/spots")
+def spots_list(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return {"spots": spots_mod.list_spots(settings, user), "kinds": spots_mod.KINDS, "sign_reader": spots_mod.ai_available()}
+
+
+@app.post("/v1/spots")
+def spots_create(body: SpotIn, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return spots_mod.create_spot(settings, user, spots_mod.clean_spot(body.model_dump()))
+
+
+@app.put("/v1/spots/{spot_id}")
+def spots_update(spot_id: int, body: SpotIn, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return spots_mod.update_spot(settings, user.id, spot_id, spots_mod.clean_spot(body.model_dump(exclude_unset=True)))
+
+
+@app.delete("/v1/spots/{spot_id}")
+def spots_delete(spot_id: int, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    spots_mod.delete_spot(settings, user, spot_id)
+    return {"deleted": spot_id}
+
+
+@app.post("/v1/spots/check")
+def spots_check(today: date | None = None, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    """Look for a tenant at every spot the rep is watching now (also runs every morning)."""
+    limits.limit(f"spots-check:{user.id}", 30, 3600, "Checked a lot already this hour. Try again later.")
+    found = spots_mod.check(settings, spots_mod.list_spots(settings, user), SPOT_LOADERS, local_today(today))
+    return {"new": [{"spot_id": f["spot"]["id"], "address": f["spot"].get("address"), "matches": f["new"]} for f in found]}
+
+
+@app.post("/v1/spots/read-sign")
+def spots_read_sign(body: SignPhoto, user: User = Depends(current_user)) -> dict:
+    """Read the broker's name, company and phone off a photo of a leasing sign. The photo isn't kept."""
+    if not spots_mod.ai_available():
+        raise HTTPException(503, "Reading signs isn't turned on for this server. Type the broker's details instead.")
+    limits.limit(f"sign:{user.id}", 30, 3600, "That's a lot of signs for one hour. Type the details, or try again later.")
+    try:
+        image = base64.b64decode(body.image.split(",", 1)[-1], validate=True)
+    except ValueError as exc:
+        raise HTTPException(422, "That photo didn't come through. Try again.") from exc
+    if len(image) > 5_000_000:
+        raise HTTPException(422, "That photo is too big. Try again (the app shrinks it first).")
+    out = spots_mod.read_sign(image, body.media_type)
+    if not out:
+        raise HTTPException(422, "Couldn't read a sign in that photo. Try a closer shot, or type the details.")
+    return out
+
+
 @app.get("/v1/near")
 def near_me(lat: float = Query(..., ge=32, le=42.1), lon: float = Query(..., ge=-124.5, le=-114),
             radius_mi: float = Query(8, ge=1, le=25), user: User = Depends(current_user)) -> dict:
@@ -707,6 +784,10 @@ def digest_run(x_digest_secret: str = Header(default=""), dry_run: bool = False,
         report["payday_late"] = payday_alerts.run_all(settings, dry_run=dry_run)
     except Exception as exc:  # noqa: BLE001 — the lead emails above already went out
         report["payday_late"] = {"failed": 1, "errors": [getattr(exc, "detail", type(exc).__name__)]}
+    try:
+        report["spots"] = spots_mod.run_alerts(settings, SPOT_LOADERS, local_today(None), dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001
+        report["spots"] = {"failed": 1, "errors": [getattr(exc, "detail", type(exc).__name__)]}
     return report
 
 
