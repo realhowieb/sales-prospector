@@ -1,6 +1,7 @@
 "use client";
 
 import { useSession } from "@/components/AuthGate";
+import HsfMark from "@/components/HsfMark";
 import { accountsLoginUrl, ssoEnabled } from "@/lib/supabase";
 
 const FEATURES = [
@@ -21,7 +22,7 @@ export default function Welcome() {
   return (
     <div className="landing">
       <header className="lp-top">
-        <span className="brand"><span aria-hidden>💵</span> Payday <small>by HS Finest</small></span>
+        <span className="brand"><HsfMark /> <span>Payday <small>by HS Finest</small></span></span>
         <button className="ghost" onClick={() => go(false)}>{session ? "Open Payday" : "Sign in"}</button>
       </header>
       <section className="lp-hero">
