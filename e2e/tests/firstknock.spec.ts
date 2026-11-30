@@ -250,3 +250,39 @@ test("Spots: log a for-lease building from the sidewalk, read the sign, see a te
   await expect(card).toContainText("Building permit: Verve Coffee");
   await expect(card.getByRole("link", { name: "📞 Call 650-555-0100" })).toHaveAttribute("href", "tel:650-555-0100");
 });
+
+test("Today: search, filters and Show more", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  const many = Array.from({ length: 45 }, (_, n) => FEED_ITEM({ id: `osm-node/${n}`, key: `m${n}`, group: "opening", source: "map",
+    source_label: "New on the map", name: `Shop ${n}`, category: n % 3 ? "cafe" : "fuel", city: n % 2 ? "Cupertino" : "San Jose",
+    step: 4, stage: "Just opened", date: "2026-11-25", score: n % 3 ? 80 : 30 }));
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+    "GET /v1/today": (_c, route) => {
+      const source = new URL(route.request().url()).searchParams.get("source")!;
+      const items = source === "map" ? many : source === "permits" ? FEED.permits : [];
+      return { source, count: items.length, items, limited: false, covered: null };
+    },
+  });
+  await page.goto(`${FIRSTKNOCK}/today/`);
+  await expect(page.getByText("46 leads")).toBeVisible();
+  await expect(page.locator(".today-card")).toHaveCount(30);                // first page
+  await page.getByRole("button", { name: /Show more/ }).click();
+  await expect(page.locator(".today-card")).toHaveCount(46);
+  await page.getByLabel("Search leads").fill("verve");
+  await expect(page.locator(".today-card")).toHaveCount(1);
+  await page.getByLabel("Search leads").fill("");
+  await page.getByRole("button", { name: /Filters/ }).click();
+  await page.getByLabel("Type of business").selectOption("fuel");
+  await expect(page.getByText("15 of 46 leads")).toBeVisible();
+  await page.getByLabel("Fit for").selectOption("50");                      // fuel scored 30 here: nothing left
+  await expect(page.getByText("No leads match these filters.")).toBeVisible();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await page.getByRole("button", { name: /^Cupertino/ }).click();
+  await expect(page.getByText("22 of 46 leads")).toBeVisible();
+  await expect(page.locator(".tg.opening b")).toHaveText("22");              // group counts follow the filters
+  // Remembered next time.
+  await page.reload();
+  await expect(page.getByText("22 of 46 leads")).toBeVisible();
+});
