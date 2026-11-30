@@ -310,3 +310,25 @@ test("Today: a city filter saved in another territory doesn't hide this one's le
   await page.getByRole("button", { name: "Show all 3" }).click();
   await expect(page.locator(".today-card")).toHaveCount(3);
 });
+
+test("FirstKnock opens on Today; a brand-new rep sets up there first", async ({ page, context }) => {
+  await signIn(context, { pro: true, onboarded: false });
+  const asked: string[] = [];
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+    "GET /v1/today": (_c, route) => {
+      const u = new URL(route.request().url());
+      asked.push(u.searchParams.get("cities")!);
+      const source = u.searchParams.get("source")!;
+      return { source, count: (FEED[source] ?? []).length, items: FEED[source] ?? [], limited: false, covered: null };
+    },
+  });
+  await page.goto(`${FIRSTKNOCK}/`);
+  await expect(page).toHaveURL(/\/today\/$/);
+  await expect(page.getByRole("button", { name: "Show my leads →" })).toBeVisible();
+  expect(asked).toHaveLength(0);                                  // nothing loads until they've picked a territory
+  await page.getByRole("button", { name: "Show my leads →" }).click();
+  await expect(page.locator(".today-card")).toHaveCount(3);
+  await expect(page.getByRole("link", { name: "Trigger Leads" })).toHaveAttribute("href", "/leads/");
+});

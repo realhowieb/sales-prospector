@@ -1,8 +1,8 @@
 // FirstKnock service worker: keeps the app's pages and files on the phone so it opens without signal.
 // It never caches the API (that's another site and holds private data); saved routes and queued
 // door visits are kept by the pages themselves (src/lib/offline.ts).
-const VERSION = "fk-v2"; // v2: new HS Finest icons
-const SHELL = ["/", "/routes/", "/routes/view/", "/pipeline/", "/route/", "/stats/", "/manifest.webmanifest", "/icons/icon-192.png"];
+const VERSION = "fk-v3"; // v3: Today is the home page, Trigger Leads at /leads/
+const SHELL = ["/", "/today/", "/leads/", "/routes/", "/routes/view/", "/pipeline/", "/route/", "/stats/", "/manifest.webmanifest", "/icons/icon-192.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).catch(() => {}));

@@ -12,7 +12,7 @@ import HsfMark from "./HsfMark";
 
 const LINKS = [
   { href: "/today/", label: "Today" },
-  { href: "/", label: "Trigger Leads" },
+  { href: "/leads/", label: "Trigger Leads" },
   { href: "/discover/", label: "Discover" },
   { href: "/spots/", label: "Spots" },
   { href: "/pipeline/", label: "My Pipeline" },
@@ -30,7 +30,7 @@ export default function Nav() {
   if (!session) return null;
   return (
     <header className="topbar">
-      <Link href="/" className="brand">
+      <Link href="/today/" className="brand">
         <HsfMark /> <span>FirstKnock <small>by HS Finest</small></span>
       </Link>
       <nav>

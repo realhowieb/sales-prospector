@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useSession } from "@/components/AuthGate";
+import FirstRun from "@/components/FirstRun";
 import type { MapPoint } from "@/components/LeadMap";
 import { addToPipeline, api, type PipelineEntry } from "@/lib/api";
 import { lookupAddress, miles, milesLabel, saveRouteStops, whereAmI } from "@/lib/field";
@@ -103,6 +105,8 @@ export default function Today() {
   const [limit, setLimit] = useState(PAGE);
   const seen = useRef<{ keys: Set<string>; at: string | null } | null>(null);
   const run = useRef(0);
+  const session = useSession();
+  const [firstRun, setFirstRun] = useState(false);
 
   // Same territory as Trigger Leads; what was on screen last time, for the "New" badges.
   useEffect(() => {
@@ -112,6 +116,8 @@ export default function Today() {
       if (n && Array.isArray(n.cities)) setNear(n);
       if (t === NEAR && n) setTerritory(NEAR);
       else if (t && (t === "custom" || t in TERRITORIES)) setTerritory(t);
+      // A brand-new rep: ask what they sell and where they knock, once, before loading the feed.
+      else if (!session?.user.user_metadata?.onboarded) setFirstRun(true);
       setCustom(localStorage.getItem(CUSTOM_KEY) ?? "");
     } catch {}
     seen.current = readSeen();
@@ -133,7 +139,7 @@ export default function Today() {
   const cities = territory === NEAR ? (near?.cities.join(", ") ?? "") : territory === "custom" ? custom : territory;
 
   useEffect(() => {
-    if (!ready || !cities.trim()) return;
+    if (!ready || firstRun || !cities.trim()) return;
     const me = ++run.current;
     setItems({ permits: null, licenses: null, news: null, map: null });
     setFailed({});
@@ -163,7 +169,7 @@ export default function Today() {
           if (me === run.current && --left === 0) writeSeen([...(seen.current?.keys ?? []), ...got.map((i) => i.key)]);
         });
     }
-  }, [ready, cities, trade.id]);
+  }, [ready, firstRun, cities, trade.id]);
 
   const all = useMemo(() => SOURCES.flatMap((s) => items[s.id] ?? []), [items]);
   const firstLook = !seen.current?.at;
@@ -337,6 +343,7 @@ export default function Today() {
       <p className="lede">
         Businesses in your territory that are opening, moving or building out, newest first. Ranked for {trade.emoji} {trade.label}.
       </p>
+      {firstRun && <FirstRun onDone={(t) => { pickTerritory(t); setFirstRun(false); }} />}
 
       <div className="row today-tools">
         <select value={territory} onChange={(e) => pickTerritory(e.target.value)} aria-label="Territory">

@@ -6,10 +6,10 @@ export const CREW = "http://localhost:4403";
 const API = "http://localhost:8000";
 
 /** Sign the browser in as a test rep, the way Supabase stores a session (cookie for HS Finest sign-in, localStorage otherwise). */
-export async function signIn(context: BrowserContext, opts: { id?: string; email?: string; pro?: boolean } = {}) {
+export async function signIn(context: BrowserContext, opts: { id?: string; email?: string; pro?: boolean; onboarded?: boolean } = {}) {
   const now = Math.floor(Date.now() / 1000);
   const user = { id: opts.id ?? "rep-1", email: opts.email ?? "rep@example.com", aud: "authenticated",
-    app_metadata: opts.pro ? { plan: "pro" } : {}, user_metadata: {} };
+    app_metadata: opts.pro ? { plan: "pro" } : {}, user_metadata: opts.onboarded === false ? {} : { onboarded: true } };
   const session = { access_token: "e2e.token.x", refresh_token: "r", expires_at: now + 3600, expires_in: 3600, token_type: "bearer", user };
   const value = "base64-" + Buffer.from(JSON.stringify(session)).toString("base64url");
   await context.addCookies([{ name: "sb-e2e-auth-token", value, domain: "localhost", path: "/" }]);
