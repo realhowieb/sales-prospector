@@ -209,6 +209,38 @@ test("Near me: Today uses the cities around the rep", async ({ page, context }) 
   await expect(page.getByLabel("Territory")).toContainText("Near me (Palo Alto, Menlo Park)");
 });
 
+test("Near me: switches right away, and an hour-old location is refreshed on the next visit", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 37.3177, longitude: -121.9695 });
+  // Last used near me 3 hours ago, back home in Palo Alto.
+  await context.addInitScript(() => {
+    localStorage.setItem("fk.territory", "near");
+    localStorage.setItem("fk.today.near", JSON.stringify({ cities: ["Palo Alto"], lat: 37.44, lon: -122.16, at: Date.now() - 3 * 3600_000 }));
+  });
+  const asked: string[] = [];
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+    "GET /v1/near": () => ({ label: "Near me", cities: [{ city: "Campbell", miles: 0.5 }, { city: "San Jose", miles: 1.2 }] }),
+    "GET /v1/today": (_c, route) => {
+      const u = new URL(route.request().url());
+      asked.push(u.searchParams.get("cities")!);
+      return { source: u.searchParams.get("source"), count: 0, items: [], limited: false, covered: null };
+    },
+  });
+  await page.goto(`${FIRSTKNOCK}/today/`);
+  await expect(page.getByLabel("Territory")).toContainText("Near me (Campbell, San Jose)");   // refreshed without asking
+  await expect.poll(() => asked.at(-1)).toBe("Campbell, San Jose");
+  // Picking another territory and then Near me again: the picker shows Near me at once, no old-territory loads.
+  await page.getByLabel("Territory").selectOption({ index: 1 });
+  await expect.poll(() => asked.at(-1)).not.toBe("Campbell, San Jose");
+  asked.length = 0;
+  await page.getByLabel("Territory").selectOption("near");
+  await expect(page.getByLabel("Territory")).toHaveValue("near");
+  await expect.poll(() => asked.at(-1)).toBe("Campbell, San Jose");   // still fresh: no new location lookup needed
+});
+
 test("Spots: log a for-lease building from the sidewalk, read the sign, see a tenant show up", async ({ page, context }) => {
   await signIn(context, { pro: true });
   await context.grantPermissions(["geolocation"]);

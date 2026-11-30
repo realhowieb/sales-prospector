@@ -198,7 +198,8 @@ def geocode_area(area: str):
 def parse_cities(cities: str = Query(..., description="Comma-separated California cities, or a preset name")) -> tuple[str, ...]:
     if cities in trigger_leads.PRESET_TERRITORIES:
         return tuple(trigger_leads.PRESET_TERRITORIES[cities])
-    out = tuple(dict.fromkeys(c.strip().title() for c in cities.split(",") if c.strip()))
+    # Sorted, so the same cities in another order (near me, a block further on) reuse the same cached results.
+    out = tuple(sorted(dict.fromkeys(c.strip().title() for c in cities.split(",") if c.strip())))
     if not out:
         raise HTTPException(422, "Pick at least one city.")
     if len(out) > 25:
@@ -1029,7 +1030,8 @@ def near_me(lat: float = Query(..., ge=32, le=42.1), lon: float = Query(..., ge=
             return near_mod.parse_places(cached(("places", round(la, 2), round(lo, 2), r), 7 * 86400, lambda: overpass(q)))
         except HTTPException:
             return []
-    cities = near_mod.nearby_cities(lat, lon, radius_mi, trigger_leads.CITY_BBOXES, places)
+    # The closest 6: enough for a day of knocking, and each lead source loads in seconds instead of half a minute.
+    cities = near_mod.nearby_cities(lat, lon, radius_mi, trigger_leads.CITY_BBOXES, places, limit=6)
     if not cities:
         raise HTTPException(404, "Couldn't find any cities near you. Pick a territory instead.")
     return {"cities": cities, "label": "Near me"}
