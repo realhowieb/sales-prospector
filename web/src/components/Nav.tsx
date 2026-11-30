@@ -8,6 +8,7 @@ import { saveTrade, TRADES, useTrade } from "@/lib/trades";
 import { useSession } from "./AuthGate";
 
 const LINKS = [
+  { href: "/today/", label: "Today" },
   { href: "/", label: "Trigger Leads" },
   { href: "/discover/", label: "Discover" },
   { href: "/pipeline/", label: "My Pipeline" },
