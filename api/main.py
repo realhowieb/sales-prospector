@@ -18,6 +18,8 @@ Miles (miles.hsfinest.com): GET/POST /v1/miles/trips · PUT/DELETE /v1/miles/tri
 Referrals (referrals.hsfinest.com): GET/POST /v1/referrers · PUT /v1/referrers/{id} · GET /v1/referrals
   PUT /v1/referrals/{id}/reward · GET/PUT /v1/referral-profile
   GET/POST /v1/public/referral/{code}   (no sign-in: the page a customer's friend fills in)
+Booked (booked.hsfinest.com): GET/PUT /v1/booking-page · GET /v1/bookings · POST /v1/bookings/{id}/cancel
+  GET/POST /v1/public/booking/{code} · POST /v1/public/booking-cancel   (no sign-in: the booking page)
 GET  /v1/discover                     businesses in an area by category, scored (lat/lon/radius_mi: around the rep)
 GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}   (a PUT with `visit` also records a door knock)
 GET  /v1/stats?days=28                 the rep's door knocks, answers and wins
@@ -34,7 +36,8 @@ GET/POST/PUT/DELETE /v1/crew · POST /v1/crew/join · POST /v1/crew/leave · POS
 PUT/DELETE /v1/crew/members/{user_id} · GET /v1/crew/leaderboard?period=today|week|month&metric=…
 GET/POST /v1/crew/contests · DELETE /v1/crew/contests/{id}
 POST /v1/crew/billing/checkout · POST /v1/crew/billing/portal   HS Finest Sales Team plan (managers)
-POST /internal/digest/run            daily scheduler (X-Digest-Secret header): lead emails + Payday late-payment emails
+POST /internal/digest/run            daily scheduler (X-Digest-Secret header): lead emails, Payday late-payment emails,
+                                     Spots alerts, Booked reminders
 OpenAPI docs at /docs.
 """
 from __future__ import annotations
@@ -43,7 +46,7 @@ import base64
 import threading
 from typing import Literal
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import hmac
 
@@ -67,6 +70,7 @@ from api import near as near_mod
 from api import spots as spots_mod
 from api import miles as miles_mod
 from api import referrals as ref_mod
+from api import booked as booked_mod
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
 from api import cache
@@ -718,6 +722,86 @@ def referral_public_submit(code: str, body: ReferralSubmission, request: Request
     return ref_mod.submit(settings, code, body.model_dump())
 
 
+# --------------------------------------------------------------------------- #
+# Booked: a booking link for "come back later"
+# --------------------------------------------------------------------------- #
+class BookingPageIn(BaseModel):
+    display_name: str = Field("", max_length=80)
+    company: str = Field("", max_length=80)
+    title: str = Field("", max_length=80)
+    location_kind: Literal["in_person", "phone"] = "in_person"
+    location_note: str = Field("", max_length=200)
+    duration_min: int = 30
+    buffer_min: int = Field(0, ge=0, le=60)
+    hours: dict[str, list[list[str]]] = Field(default_factory=dict)
+    tz: str = Field("America/Los_Angeles", max_length=60)
+    horizon_days: int = Field(14, ge=1, le=60)
+    notice_hours: int = Field(2, ge=0, le=72)
+    active: bool = True
+
+
+class BookingIn(BaseModel):
+    start: str = Field(..., max_length=40)
+    name: str = Field("", max_length=120)
+    email: str = Field("", max_length=160)
+    phone: str | None = Field(None, max_length=40)
+    address: str | None = Field(None, max_length=200)
+    note: str | None = Field(None, max_length=500)
+    website: str | None = Field(None, max_length=200)   # left empty by people; bots fill it in
+
+
+class BookingCancel(BaseModel):
+    token: str = Field(..., max_length=40)
+
+
+@app.get("/v1/booking-page")
+def booking_page_get(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    page = booked_mod.get_page(settings, user)
+    return {"page": page, "defaults": {"hours": booked_mod.DEFAULT_HOURS, "duration_min": 30, "tz": "America/Los_Angeles"},
+            "free_bookings_per_month": booked_mod.FREE_BOOKINGS_PER_MONTH}
+
+
+@app.put("/v1/booking-page")
+def booking_page_put(body: BookingPageIn, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return booked_mod.save_page(settings, user, booked_mod.clean_page(body.model_dump()))
+
+
+@app.get("/v1/bookings")
+def bookings_list(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    since = datetime.now(timezone.utc) - timedelta(days=14)
+    return {"bookings": booked_mod.list_bookings(settings, user, since)}
+
+
+@app.post("/v1/bookings/{booking_id}/cancel")
+def bookings_cancel(booking_id: int, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return booked_mod.cancel_by_rep(settings, user, booking_id)
+
+
+@app.get("/v1/public/booking/{code}")
+def booking_public(code: str, request: Request, settings: Settings = Depends(get_settings)) -> dict:
+    """The booking page: who it's with and the open times. No sign-in."""
+    limits.limit(f"book-view:{_client_ip(request)}", 240, 3600, "Too many requests. Try again later.")
+    page = booked_mod.page_by_code(settings, code)
+    now = datetime.now(timezone.utc)
+    return {"rep": page.get("display_name") or "", "company": page.get("company") or "", "title": page.get("title") or "",
+            "location_kind": page.get("location_kind"), "location_note": page.get("location_note") or "",
+            "duration_min": page.get("duration_min"), "tz": page.get("tz"),
+            "days": booked_mod.open_slots(page, booked_mod.taken(settings, page["user_id"], now), now)}
+
+
+@app.post("/v1/public/booking/{code}")
+def booking_public_book(code: str, body: BookingIn, request: Request, settings: Settings = Depends(get_settings)) -> dict:
+    ip = _client_ip(request)
+    limits.limit(f"book-send:{ip}", 6, 3600, "You've made a lot of bookings. Try again later.")
+    return booked_mod.book(settings, code, body.model_dump())
+
+
+@app.post("/v1/public/booking-cancel")
+def booking_public_cancel(body: BookingCancel, request: Request, settings: Settings = Depends(get_settings)) -> dict:
+    limits.limit(f"book-cancel:{_client_ip(request)}", 20, 3600, "Too many tries. Try again later.")
+    return booked_mod.cancel_by_token(settings, body.token)
+
+
 @app.get("/v1/near")
 def near_me(lat: float = Query(..., ge=32, le=42.1), lon: float = Query(..., ge=-124.5, le=-114),
             radius_mi: float = Query(8, ge=1, le=25), user: User = Depends(current_user)) -> dict:
@@ -1014,6 +1098,10 @@ def digest_run(x_digest_secret: str = Header(default=""), dry_run: bool = False,
         report["payday_late"] = payday_alerts.run_all(settings, dry_run=dry_run)
     except Exception as exc:  # noqa: BLE001 — the lead emails above already went out
         report["payday_late"] = {"failed": 1, "errors": [getattr(exc, "detail", type(exc).__name__)]}
+    try:
+        report["booked"] = booked_mod.send_reminders(settings, dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001
+        report["booked"] = {"failed": 1, "errors": [getattr(exc, "detail", type(exc).__name__)]}
     try:
         report["spots"] = spots_mod.run_alerts(settings, SPOT_LOADERS, local_today(None), dry_run=dry_run)
     except Exception as exc:  # noqa: BLE001

@@ -1,7 +1,7 @@
 /** The HS Finest apps one account opens, with their icons (the account page and the sign-in page share these). */
 
 export type App = {
-  key: "scanner" | "firstknock" | "payday" | "crew" | "miles" | "referrals" | "tollguard";
+  key: "scanner" | "firstknock" | "payday" | "crew" | "miles" | "referrals" | "booked" | "tollguard";
   name: string;
   /** The OAuth client's name in Supabase, for apps that connect through the OAuth server. */
   client?: string;
@@ -23,6 +23,8 @@ export const APPS: App[] = [
     href: "https://miles.hsfinest.com", action: "Open Miles" },
   { key: "referrals", name: "Referrals", pitch: "Happy customers send you their friends, and every one lands in your pipeline.",
     href: "https://referrals.hsfinest.com", action: "Open Referrals" },
+  { key: "booked", name: "Booked", pitch: "A booking link for callbacks: people pick a time, get a reminder, and it lands on your day.",
+    href: "https://booked.hsfinest.com", action: "Open Booked" },
   { key: "tollguard", name: "TollGuard", client: "TollGuard", pitch: "Keep tolls, tickets and rental charges from turning into penalties.",
     href: "/tollguard/", action: "Connect TollGuard" },
 ];
@@ -35,6 +37,7 @@ export function AppIcon({ app }: { app: App["key"] }) {
     payday: <><rect x="2" y="6" width="20" height="12" rx="2" /><circle cx="12" cy="12" r="2.5" /><path d="M6 12h.01M18 12h.01" /></>,
     miles: <><path d="M4 19 9 5M20 19 15 5M12 6v2M12 11v2M12 16v2" /></>,
     referrals: <><circle cx="8" cy="8" r="3" /><circle cx="17" cy="16" r="3" /><path d="M10.5 9.5 14.5 14" /><path d="M3 20c.6-2.6 2.6-4 5-4M21 9c-.6-2.6-2.6-4-5-4" /></>,
+    booked: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /><path d="m9 15 2 2 4-4" /></>,
     tollguard: <><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z" /><path d="M9 12l2 2 4-4" /></>,
   }[app];
   return (
