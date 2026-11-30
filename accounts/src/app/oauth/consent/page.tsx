@@ -1,6 +1,7 @@
 "use client";
 
 import type { OAuthAuthorizationDetails } from "@supabase/supabase-js";
+import { Loading } from "@/lib/logo";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { go, loginUrl } from "@/lib/next";
@@ -57,7 +58,7 @@ export default function Consent() {
       </>
     );
   }
-  if (!details) return <p className="muted">Loading…</p>;
+  if (!details) return <Loading label="Loading" />;
 
   const scopes = details.scope.split(/\s+/).filter(Boolean);
   const local = details.redirect_uri.startsWith("http://127.0.0.1") || details.redirect_uri.startsWith("http://localhost");
