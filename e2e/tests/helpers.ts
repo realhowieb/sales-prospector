@@ -3,6 +3,7 @@ import type { BrowserContext, Page, Route } from "@playwright/test";
 export const FIRSTKNOCK = "http://localhost:4401";
 export const PAYDAY = "http://localhost:4402";
 export const CREW = "http://localhost:4403";
+export const MILES = "http://localhost:4404";
 const API = "http://localhost:8000";
 
 /** Sign the browser in as a test rep, the way Supabase stores a session (cookie for HS Finest sign-in, localStorage otherwise). */

@@ -17,6 +17,7 @@ export default function Dashboard() {
   const [month, setMonth] = useState(thisMonth);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [timeline, setTimeline] = useState<Timeline | null>(null);
+  const [writeOffs, setWriteOffs] = useState<number | null>(null);
   const [won, setWon] = useState<WonDeal[]>([]);
   const [logging, setLogging] = useState<WonDeal | null>(null);
   const openedWon = useRef(false);
@@ -33,6 +34,9 @@ export default function Dashboard() {
       ]);
       setSummary(s);
       setWon(w.deals);
+      // Business miles and expenses logged in Miles (another HS Finest app), for the tax panel.
+      api<{ total_deduction: number; trips: number }>("/v1/miles-summary", { query: { year: month.slice(0, 4), today: today() } })
+        .then((m) => setWriteOffs(m.trips || m.total_deduction ? m.total_deduction : null)).catch(() => setWriteOffs(null));
       // Opened from FirstKnock's "Log in Payday" on a Won lead: open the form for that deal, filled in.
       const q = new URLSearchParams(location.search);
       const wonId = q.get("won");
@@ -171,6 +175,11 @@ export default function Dashboard() {
               <h2>Taxes</h2>
               <p style={{ marginTop: 0 }}>Paid so far in {month.slice(0, 4)}: <b>{money(s.ytd_paid)}</b></p>
               <p>Keep about <b>{money(s.ytd_tax_set_aside)}</b> for taxes ({s.tax_rate}% of what you&apos;ve been paid).</p>
+              <p>
+                {writeOffs !== null
+                  ? <>Business miles and expenses in <a href="https://miles.hsfinest.com/">Miles</a>: <b>{money(writeOffs)}</b> of write-offs this year.</>
+                  : <>Driving for work? Log your miles in <a href="https://miles.hsfinest.com/">Miles</a>; they lower what you owe.</>}
+              </p>
               <p className="muted" style={{ marginBottom: 0, fontSize: "0.85rem" }}>
                 Change the percent on <a href="/settings/">Goal &amp; taxes</a>. Paid on a schedule? Set up a <a href="/rules/">payout rule</a>.
               </p>
