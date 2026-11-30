@@ -10,6 +10,7 @@ POST /v1/leads/licenses/contacts      same list with phone / email / website loo
 GET  /v1/leads/news                   local news about openings, leases and moves
 GET  /v1/leads/new-on-map             businesses newly added to OpenStreetMap
 GET  /v1/leads/permits                commercial build-out / move-in permits (Palo Alto so far)
+GET  /v1/today?source=…&cities=…       the Today feed: leads sorted into Opening / Moving / Building out, with stage
 GET  /v1/discover                     businesses in an area by category, scored
 GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}   (a PUT with `visit` also records a door knock)
 GET  /v1/stats?days=28                 the rep's door knocks, answers and wins
@@ -53,6 +54,7 @@ from api import account, crew, limits, payday, visits
 from api import saved_routes as sroutes
 from api import payday_rules as prules
 from api import payday_alerts
+from api import today as today_mod
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
 from api import cache
@@ -385,6 +387,26 @@ def permit_leads(cities: tuple[str, ...] = Depends(parse_cities), days: int = Qu
                                                    hide_chains, "Chain"), trade)
     return _leads_payload(user, {"cities": cities, "covered": covered,
                                  "not_covered": [c for c in cities if c not in covered]}, rows)
+
+
+# The Today feed: one source at a time (the website asks for all four at once and shows each as it lands).
+TODAY_LOADERS = {
+    "permits": lambda c: _permit_rows(c, 365),          # a year back, so build-outs nearing opening still show
+    "licenses": lambda c: _licenses(c, 120),
+    "news": lambda c: _news_rows(c, 30),
+    "map": lambda c: _new_on_map_rows(c, 60),
+}
+
+
+@app.get("/v1/today")
+def today_feed(source: Literal["permits", "licenses", "news", "map"], cities: tuple[str, ...] = Depends(parse_cities),
+               trade: str = trades.DEFAULT_TRADE, today: date | None = None, user: User = Depends(current_user)) -> dict:
+    day = local_today(today)
+    rows = trades.rescore(source, [dict(r) for r in TODAY_LOADERS[source](cities)], trade)
+    items = today_mod.feed(source, rows, day)  # finished permits (they've moved in) are left out
+    shown, limited = billing.limit_rows(items, user.pro)
+    covered = [c for c in cities if c in permits.COVERED_CITIES] if source == "permits" else None
+    return {"source": source, "count": len(items), "items": shown, "limited": limited, "covered": covered}
 
 
 @app.get("/v1/discover")

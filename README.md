@@ -41,6 +41,18 @@ The website can hand sign-in to the shared HS Finest account site in [`accounts/
 (same Supabase project). Set `NEXT_PUBLIC_ACCOUNTS_URL` and `NEXT_PUBLIC_COOKIE_DOMAIN` on the
 website to turn it on; leave them unset for FirstKnock's own sign-in pages. The API is unchanged.
 
+### Today feed (firstknock.hsfinest.com/today/)
+Every trigger lead in the rep's territory, sorted into **Opening**, **Moving** or **Building out**, newest first,
+with a **New** badge on anything that wasn't there last time (remembered on the device). Each lead shows its
+stage and an estimated opening window, from the public records:
+- Permits: permit filed → under construction → inspections → opening (Use & Occupancy). A tenant build-out
+  usually opens 3–6 months after filing, a new building 9–18, a remodel 1–4. Finished jobs are left out.
+- Liquor licenses: pending (opens in ~1–3 months) or just licensed; the owner's name to ask for.
+- News: moving / new lease (Moving) or opening; New on the map: just opened.
+- Square footage when the permit or headline mentions it, plus contractor and job value for permits.
+"Show on map" places them; "Route the closest 5" finds the five nearest to where the rep is standing and opens
+them as a knock route. API: `GET /v1/today?source=permits|licenses|news|map&cities=…` (`api/today.py`).
+
 ## Payday (payday.hsfinest.com): commission tracker
 
 *Payday by HS Finest* tracks a door-to-door rep's commissions from close to check: every sale, what's

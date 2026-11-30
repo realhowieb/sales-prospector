@@ -117,3 +117,51 @@ test("An expired sign-in is renewed and the request retried, not shown as an err
   await expect(page.locator(".stat").first()).toContainText("3");
   await expect(page.getByText(/session expired/i)).toHaveCount(0);
 });
+
+const FEED_ITEM = (o: object) => ({
+  id: "permit-1", key: "k1", group: "building", source: "permits", source_label: "Building permit", name: "Verve Coffee",
+  address: "101 University Ave, Palo Alto", city: "Palo Alto", date: "2026-11-20", date_label: "Filed", step: 2, stage: "Under construction",
+  opens: "Opens ~Feb–May 2027", sqft: 2400, ask_for: "", contractor: "Acme Builders", value: 250000, phone: "", detail: "TI for a cafe",
+  category: "Build-out (TI)", link: "https://maps.example/1", pitch: "Alarm", opener: "Congrats on the new space!", note: "TI filed", score: 90, ...o,
+});
+const FEED: Record<string, object[]> = {
+  permits: [FEED_ITEM({})],
+  licenses: [FEED_ITEM({ id: "abc-7", key: "k2", group: "opening", source: "licenses", source_label: "Liquor license", name: "Tacos Uno",
+    step: 3, stage: "Liquor license pending", opens: "Opens in ~1–3 months", sqft: null, contractor: "", value: null, ask_for: "Maria Lopez",
+    date: null, address: "5 Main St, Menlo Park" })],
+  map: [FEED_ITEM({ id: "osm-node/5", key: "k3", group: "opening", source: "map", source_label: "New on the map", name: "Glow Salon",
+    step: 4, stage: "Just opened", opens: "Open now", sqft: null, contractor: "", value: null, date: "2026-11-28" })],
+};
+
+test("Today: leads sorted into Opening / Moving / Building out, new since last time, add to pipeline", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  // Last visit saw the permit and the license, not the new salon.
+  await context.addInitScript(() => localStorage.setItem("fk.today.seen", JSON.stringify({ keys: ["k1", "k2"], at: "2026-11-29T15:00:00Z" })));
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+    "GET /v1/today": (_c, route) => {
+      const source = new URL(route.request().url()).searchParams.get("source")!;
+      if (source === "news") return fail(503, "News search isn't responding.");
+      return { source, count: FEED[source].length, items: FEED[source], limited: false, covered: source === "permits" ? ["Palo Alto"] : null };
+    },
+    "PUT /v1/pipeline/*": (c) => ({ prospect_id: decodeURIComponent(c.path.replace("/v1/pipeline/", "")) }),
+  });
+  await page.goto(`${FIRSTKNOCK}/today/`);
+  await expect(page.getByText("1 new since you last looked")).toBeVisible();
+  await expect(page.locator(".tg.opening b")).toHaveText("2");
+  await expect(page.locator(".tg.building b")).toHaveText("1");
+  await expect(page.getByText(/Couldn't load news/)).toBeVisible();
+  const salon = page.locator(".today-card", { hasText: "Glow Salon" });
+  await expect(salon.locator(".tag.new")).toBeVisible();
+  await expect(page.locator(".today-card").first()).toContainText("Glow Salon");   // new ones first
+  const verve = page.locator(".today-card", { hasText: "Verve Coffee" });
+  await expect(verve).toContainText("Under construction · Opens ~Feb–May 2027");
+  await expect(verve).toContainText("2,400 sq ft");
+  await expect(page.locator(".today-card", { hasText: "Tacos Uno" })).toContainText("Ask for Maria Lopez");
+  await page.locator(".tg.building").click();
+  await expect(page.locator(".today-card")).toHaveCount(1);
+  await verve.getByRole("button", { name: "Add to pipeline" }).click();
+  await expect(verve.getByText("✓ In your pipeline")).toBeVisible();
+  expect(calls.find((c) => c.method === "PUT")!.path).toBe("/v1/pipeline/permit-1");
+});

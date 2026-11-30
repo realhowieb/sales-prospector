@@ -1,0 +1,330 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import type { MapPoint } from "@/components/LeadMap";
+import { addToPipeline, api, type PipelineEntry } from "@/lib/api";
+import { lookupAddress, miles, saveRouteStops } from "@/lib/field";
+import { usePlan } from "@/lib/plan";
+import { TERRITORIES, TERRITORY_NAMES } from "@/lib/territories";
+import { useTrade } from "@/lib/trades";
+
+const LeadMap = dynamic(() => import("@/components/LeadMap"), { ssr: false, loading: () => <p className="muted">Loading map…</p> });
+
+type Group = "opening" | "moving" | "building";
+type Source = "permits" | "licenses" | "news" | "map";
+export type FeedItem = {
+  id: string; key: string; group: Group; source: Source; source_label: string; name: string; address: string; city: string;
+  date: string | null; date_label: string; step: number | null; stage: string; opens: string; sqft: number | null;
+  ask_for: string; contractor: string; value: number | null; phone: string; detail: string; category: string; link: string;
+  pitch: string; opener: string; note: string; score: number; lat?: number | null; lon?: number | null; status?: string;
+};
+type FeedResponse = { items: FeedItem[]; count: number; limited: boolean; covered: string[] | null };
+
+const SOURCES: { id: Source; label: string }[] = [
+  { id: "permits", label: "Permits" }, { id: "licenses", label: "Liquor licenses" }, { id: "news", label: "News" }, { id: "map", label: "New on the map" },
+];
+const GROUPS: { id: Group; label: string; blurb: string; heat: string }[] = [
+  { id: "opening", label: "Opening", blurb: "Opening in the next few weeks, or just opened", heat: "Hot" },
+  { id: "moving", label: "Moving", blurb: "Relocating, new HQ or a new lease", heat: "Warm" },
+  { id: "building", label: "Building out", blurb: "Build-out under way: in on the ground floor before vendors are picked", heat: "Cool" },
+];
+const STEPS = ["Permit filed", "Construction", "Inspections", "Opening"];
+const TERRITORY_KEY = "fk.territory";
+const CUSTOM_KEY = "fk.customCities";
+const SEEN_KEY = "fk.today.seen";
+const SEEN_CAP = 3000;
+
+const money = (v: number | null) => (v ? `$${v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : `${Math.round(v / 1e3)}K`}` : "");
+const shortDate = (iso: string | null) => {
+  if (!iso) return "";
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+};
+
+function readSeen(): { keys: Set<string>; at: string | null } {
+  try {
+    const s = JSON.parse(localStorage.getItem(SEEN_KEY) || "null");
+    return s && Array.isArray(s.keys) ? { keys: new Set(s.keys), at: s.at ?? null } : { keys: new Set(), at: null };
+  } catch {
+    return { keys: new Set(), at: null };
+  }
+}
+
+function writeSeen(keys: string[]) {
+  try {
+    localStorage.setItem(SEEN_KEY, JSON.stringify({ keys: keys.slice(-SEEN_CAP), at: new Date().toISOString() }));
+  } catch {}
+}
+
+function Stage({ step }: { step: number | null }) {
+  if (!step) return null;
+  return (
+    <ol className="stage-steps" aria-label={`Step ${step} of 4: ${STEPS[step - 1]}`}>
+      {STEPS.map((s, i) => <li key={s} className={i + 1 < step ? "done" : i + 1 === step ? "now" : ""}><span>{s}</span></li>)}
+    </ol>
+  );
+}
+
+export default function Today() {
+  const trade = useTrade();
+  const { pro } = usePlan();
+  const router = useRouter();
+  const [territory, setTerritory] = useState(TERRITORY_NAMES[0]);
+  const [custom, setCustom] = useState("");
+  const [ready, setReady] = useState(false);
+  const [items, setItems] = useState<Record<Source, FeedItem[] | null>>({ permits: null, licenses: null, news: null, map: null });
+  const [failed, setFailed] = useState<Record<string, string>>({});
+  const [limited, setLimited] = useState(false);
+  const [covered, setCovered] = useState<string[] | null>(null);
+  const [group, setGroup] = useState<Group | "all">("all");
+  const [onlyNew, setOnlyNew] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [saved, setSaved] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
+  const [points, setPoints] = useState<MapPoint[] | null>(null);
+  const seen = useRef<{ keys: Set<string>; at: string | null } | null>(null);
+  const run = useRef(0);
+
+  // Same territory as Trigger Leads; what was on screen last time, for the "New" badges.
+  useEffect(() => {
+    try {
+      const t = localStorage.getItem(TERRITORY_KEY);
+      if (t && (t === "custom" || t in TERRITORIES)) setTerritory(t);
+      setCustom(localStorage.getItem(CUSTOM_KEY) ?? "");
+    } catch {}
+    seen.current = readSeen();
+    setReady(true);
+    api<{ entries: PipelineEntry[] }>("/v1/pipeline").then((r) => setSaved(new Set(r.entries.map((e) => e.prospect_id)))).catch(() => {});
+  }, []);
+
+  const cities = territory === "custom" ? custom : territory;
+
+  useEffect(() => {
+    if (!ready || !cities.trim()) return;
+    const me = ++run.current;
+    setItems({ permits: null, licenses: null, news: null, map: null });
+    setFailed({});
+    setPoints(null);
+    setPicked(new Set());
+    const today = new Date().toLocaleDateString("en-CA");
+    const got: FeedItem[] = [];
+    let left = SOURCES.length;
+    for (const s of SOURCES) {
+      api<FeedResponse>("/v1/today", { query: { source: s.id, cities, trade: trade.id, today } })
+        .then((r) => {
+          if (me !== run.current) return;
+          got.push(...r.items);
+          setItems((prev) => ({ ...prev, [s.id]: r.items }));
+          if (r.limited) setLimited(true);
+          if (s.id === "permits") setCovered(r.covered);
+        })
+        .catch((e) => {
+          if (me !== run.current) return;
+          setItems((prev) => ({ ...prev, [s.id]: [] }));
+          setFailed((prev) => ({ ...prev, [s.id]: (e as Error).message }));
+        })
+        .finally(() => {
+          // Once everything has loaded, remember it: tomorrow, anything not in this list is "New".
+          if (me === run.current && --left === 0) writeSeen([...(seen.current?.keys ?? []), ...got.map((i) => i.key)]);
+        });
+    }
+  }, [ready, cities, trade.id]);
+
+  const all = useMemo(() => SOURCES.flatMap((s) => items[s.id] ?? []), [items]);
+  const firstLook = !seen.current?.at;
+  const isNew = (i: FeedItem) => !firstLook && !seen.current?.keys.has(i.key);
+  const loading = SOURCES.filter((s) => items[s.id] === null);
+  const counts = (g: Group) => all.filter((i) => i.group === g);
+  const shown = all
+    .filter((i) => (group === "all" || i.group === group) && (!onlyNew || isNew(i)))
+    .sort((a, b) => Number(isNew(b)) - Number(isNew(a)) || (b.date ?? "").localeCompare(a.date ?? "") || b.score - a.score);
+  const newCount = all.filter(isNew).length;
+
+  function pickTerritory(t: string) {
+    setTerritory(t);
+    try { localStorage.setItem(TERRITORY_KEY, t); } catch {}
+  }
+
+  async function add(i: FeedItem) {
+    setBusy(i.id);
+    try {
+      await addToPipeline(i.id, { name: i.name, category: i.category || i.stage, note: i.note, address: i.source === "news" ? "" : i.address,
+        phone: i.phone, lat: i.lat ?? null, lon: i.lon ?? null });
+      setSaved((prev) => new Set([...prev, i.id]));
+    } catch (e) {
+      setMsg({ kind: "error", text: (e as Error).message });
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const toStop = (i: FeedItem) => ({ id: i.id, name: i.name, address: i.address, lat: i.lat ?? null, lon: i.lon ?? null, note: i.note });
+  const knockable = (i: FeedItem) => i.source !== "news" && Boolean(i.address || (i.lat && i.lon));
+
+  /** Find where leads are (the map listing, or a looked-up address), a few at a time, cached on this phone. */
+  async function locate(list: FeedItem[], max: number, onEach?: (done: number) => void) {
+    const out: (FeedItem & { lat: number; lon: number })[] = [];
+    for (const [n, i] of list.slice(0, max).entries()) {
+      let at = i.lat && i.lon ? { lat: i.lat, lon: i.lon } : null;
+      if (!at && i.address) at = await lookupAddress(i.address).catch(() => null);
+      if (at) out.push({ ...i, ...at });
+      onEach?.(n + 1);
+    }
+    return out;
+  }
+
+  async function showMap() {
+    const list = shown.filter(knockable);
+    if (!list.length) return setMsg({ kind: "info", text: "None of these leads has a street address to map." });
+    setMsg({ kind: "info", text: `Finding ${Math.min(list.length, 40)} addresses… (first time only; it remembers them)` });
+    const found = await locate(list, 40, (n) => setBusy(`map:${n}`));
+    setBusy("");
+    setMsg(null);
+    setPoints(found.map((i) => ({ id: i.id, lat: i.lat, lon: i.lon, label: i.name, detail: `${GROUPS.find((g) => g.id === i.group)?.label} · ${i.stage}`,
+      heat: GROUPS.find((g) => g.id === i.group)?.heat ?? "" })));
+  }
+
+  function routePicked() {
+    saveRouteStops(shown.filter((i) => picked.has(i.id)).map(toStop));
+    router.push("/route/?from=picked");
+  }
+
+  /** The five closest leads to where the rep is standing, straight into a knock route. */
+  async function routeClosest() {
+    if (!navigator.geolocation) return setMsg({ kind: "error", text: "This browser can't share your location." });
+    setMsg({ kind: "info", text: "Getting your location…" });
+    navigator.geolocation.getCurrentPosition(async (p) => {
+      const here = { lat: p.coords.latitude, lon: p.coords.longitude };
+      const list = shown.filter(knockable);
+      setMsg({ kind: "info", text: `Finding the closest of ${Math.min(list.length, 30)} leads…` });
+      const found = await locate(list, 30, (n) => setBusy(`near:${n}`));
+      setBusy("");
+      if (!found.length) return setMsg({ kind: "error", text: "Couldn't place any of these leads on the map." });
+      const closest = found.sort((a, b) => miles(here, a) - miles(here, b)).slice(0, 5);
+      saveRouteStops(closest.map(toStop));
+      router.push("/route/?from=picked");
+    }, () => setMsg({ kind: "error", text: "Couldn't get your location. Allow location for this site, or pick leads and tap Route these." }),
+    { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 });
+  }
+
+  return (
+    <div className="page today">
+      <h1>Today</h1>
+      <p className="lede">
+        Businesses in your territory that are opening, moving or building out, newest first. Ranked for {trade.emoji} {trade.label}.
+      </p>
+
+      <div className="row today-tools">
+        <select value={territory} onChange={(e) => pickTerritory(e.target.value)} aria-label="Territory">
+          {TERRITORY_NAMES.map((t) => <option key={t}>{t}</option>)}
+          {custom && <option value="custom">My cities: {custom}</option>}
+        </select>
+        <span className="spacer" />
+        {loading.length > 0 ? (
+          <span className="muted">Loading {loading.map((s) => s.label.toLowerCase()).join(", ")}…</span>
+        ) : (
+          <span className="muted">{firstLook ? "First look: from tomorrow, new leads get a New badge." : `${newCount} new since you last looked`}</span>
+        )}
+      </div>
+
+      <div className="today-groups">
+        <button className={`tg${group === "all" ? " on" : ""}`} onClick={() => setGroup("all")}>
+          <span>Everything</span><b>{all.length}</b><small>{newCount ? `${newCount} new` : " "}</small>
+        </button>
+        {GROUPS.map((g) => {
+          const list = counts(g.id);
+          const n = list.filter(isNew).length;
+          return (
+            <button key={g.id} className={`tg ${g.id}${group === g.id ? " on" : ""}`} onClick={() => setGroup(g.id)} title={g.blurb}>
+              <span>{g.label}</span><b>{list.length}</b><small>{n ? `${n} new` : " "}</small>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="row today-actions">
+        {!firstLook && <label className="check-label"><input type="checkbox" checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> Only new</label>}
+        <span className="spacer" />
+        <button className="ghost small" disabled={!shown.length || Boolean(busy)} onClick={showMap}>
+          {busy.startsWith("map:") ? `Mapping ${busy.slice(4)}…` : "🗺️ Show on map"}
+        </button>
+        <button className="small" disabled={!shown.some(knockable) || Boolean(busy)} onClick={routeClosest}>
+          {busy.startsWith("near:") ? `Checking ${busy.slice(5)}…` : "📍 Route the closest 5"}
+        </button>
+        {picked.size > 0 && <button className="small" onClick={routePicked}>Route these {picked.size}</button>}
+      </div>
+
+      {msg && <div className={`notice ${msg.kind}`}>{msg.text}</div>}
+      {Object.keys(failed).length > 0 && (
+        <div className="notice info">
+          Couldn&apos;t load {Object.keys(failed).map((s) => SOURCES.find((x) => x.id === s)?.label.toLowerCase()).join(", ")} right now. The rest are below; try again in a minute.
+        </div>
+      )}
+      {covered && covered.length === 0 && items.permits !== null && (
+        <p className="muted" style={{ fontSize: "0.85rem" }}>Building permits aren&apos;t published for these cities yet, so Building out leans on licenses and news here.</p>
+      )}
+      {points && points.length > 0 && <div className="today-map"><LeadMap points={points} /></div>}
+
+      {all.length === 0 && loading.length === 0 ? (
+        <div className="notice info">Nothing opening, moving or building out in these cities right now. Try another territory.</div>
+      ) : (
+        <div className="today-list">
+          {shown.map((i) => (
+            <article key={i.id} className={`today-card ${i.group}`}>
+              <header>
+                {knockable(i) && (
+                  <input type="checkbox" aria-label={`Pick ${i.name} for a route`} checked={picked.has(i.id)}
+                    onChange={() => setPicked((prev) => { const n = new Set(prev); if (n.has(i.id)) n.delete(i.id); else n.add(i.id); return n; })} />
+                )}
+                <div className="tc-title">
+                  <b>{i.source === "news" && i.link ? <a href={i.link} target="_blank" rel="noopener noreferrer">{i.name}</a> : i.name}</b>
+                  {isNew(i) && <span className="tag new">New</span>}
+                  <div className="muted tc-meta">
+                    <span className={`tag g-${i.group}`}>{GROUPS.find((g) => g.id === i.group)?.label}</span>
+                    {" "}{i.source_label}{i.date ? ` · ${i.date_label} ${shortDate(i.date)}` : ""}{i.address ? ` · ${i.address}` : ""}
+                  </div>
+                </div>
+              </header>
+
+              <div className="tc-stage">
+                <b>{i.stage}</b>{i.opens && <span> · {i.opens}</span>}
+              </div>
+              {i.source === "permits" && <Stage step={i.step} />}
+
+              {(i.sqft || i.ask_for || i.contractor || i.value || i.phone) && (
+                <div className="tc-facts">
+                  {i.sqft ? <span>📐 {i.sqft.toLocaleString()} sq ft</span> : null}
+                  {i.ask_for && <span>👤 Ask for <b>{i.ask_for}</b></span>}
+                  {i.contractor && <span>🔨 {i.contractor}</span>}
+                  {i.value ? <span>💲 {money(i.value)} job</span> : null}
+                  {i.phone && <span>📞 <a href={`tel:${i.phone}`}>{i.phone}</a></span>}
+                </div>
+              )}
+              {i.detail && i.source !== "news" && <p className="tc-detail muted">{i.detail}</p>}
+              {i.opener && <p className="tc-opener"><b>At the door:</b> “{i.opener}”</p>}
+
+              <div className="row tc-actions">
+                {saved.has(i.id) ? (
+                  <span className="muted">✓ In your pipeline</span>
+                ) : (
+                  <button className="small" disabled={busy === i.id} onClick={() => add(i)}>{busy === i.id ? "Adding…" : "Add to pipeline"}</button>
+                )}
+                {i.link && i.source !== "news" && <a className="small" href={i.link} target="_blank" rel="noopener noreferrer">{i.source === "licenses" ? "ABC record" : "Map"}</a>}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {limited && !pro && (
+        <div className="notice info">
+          Free accounts see the top few from each source. <Link href="/account/">HS Finest Sales Pro</Link> shows everything.
+        </div>
+      )}
+    </div>
+  );
+}
