@@ -2,7 +2,7 @@
   "name": "FirstKnock by HS Finest",
   "short_name": "FirstKnock",
   "description": "Find businesses opening, moving or building out, and knock first.",
-  "start_url": "/",
+  "start_url": "/today/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#111513",
@@ -13,6 +13,7 @@
     { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
+    { "name": "Today", "url": "/today/" },
     { "name": "Saved routes", "url": "/routes/" },
     { "name": "My Pipeline", "url": "/pipeline/" }
   ]

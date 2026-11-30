@@ -41,7 +41,7 @@ The website can hand sign-in to the shared HS Finest account site in [`accounts/
 (same Supabase project). Set `NEXT_PUBLIC_ACCOUNTS_URL` and `NEXT_PUBLIC_COOKIE_DOMAIN` on the
 website to turn it on; leave them unset for FirstKnock's own sign-in pages. The API is unchanged.
 
-### Today feed (firstknock.hsfinest.com/today/)
+### Today feed (firstknock.hsfinest.com/today/, the home page)
 Every trigger lead in the rep's territory, sorted into **Opening**, **Moving** or **Building out**, newest first,
 with a **New** badge on anything that wasn't there last time (remembered on the device). Each lead shows its
 stage and an estimated opening window, from the public records:

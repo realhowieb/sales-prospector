@@ -171,7 +171,7 @@ export default function RoutePage() {
       {error && <div className="notice error">{error}</div>}
       {!cands.length && (
         <div className="notice info">
-          No open leads to route yet. Save some from <Link href="/">Trigger Leads</Link> or <Link href="/discover/">Discover</Link>,
+          No open leads to route yet. Save some from <Link href="/today/">Today</Link>, <Link href="/leads/">Trigger Leads</Link> or <Link href="/discover/">Discover</Link>,
           or tick leads there and click 🧭 Route.
         </div>
       )}
