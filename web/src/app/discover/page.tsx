@@ -5,13 +5,15 @@ import dynamic from "next/dynamic";
 import LeadTable, { ExtLink, ScoreBar, type Column } from "@/components/LeadTable";
 import type { MapPoint } from "@/components/LeadMap";
 import { api, type Options } from "@/lib/api";
+import { milesLabel, whereAmI } from "@/lib/field";
 
 const LeadMap = dynamic(() => import("@/components/LeadMap"), { ssr: false, loading: () => <p className="muted">Loading map…</p> });
 
 type Row = Record<string, unknown>;
 
 const HEATS = ["Hot", "Warm", "Cool"] as const;
-const SORTS = { score: "Lead score", name: "Name (A–Z)", category: "Category" } as const;
+const SORTS = { score: "Lead score", near: "Nearest first", name: "Name (A–Z)", category: "Category" } as const;
+const RADII = [0.5, 1, 2, 5];
 const MAP_LIMIT = 80;
 
 const cols: Column<Row>[] = [
@@ -26,6 +28,7 @@ const cols: Column<Row>[] = [
   { key: "address", label: "Address", className: "nowrap" },
   { key: "insight", label: "Why call", className: "wrap" },
 ];
+const distanceCol: Column<Row> = { key: "miles", label: "Away", className: "nowrap", render: (r) => (typeof r.miles === "number" ? milesLabel(r.miles) : "") };
 
 function Details({ r }: { r: Row }) {
   return (
@@ -70,6 +73,8 @@ export default function Discover() {
   const [heats, setHeats] = useState<string[]>([]);
   const [sort, setSort] = useState<keyof typeof SORTS>("score");
   const [showMap, setShowMap] = useState(false);
+  const [radius, setRadius] = useState(1);
+  const [here, setHere] = useState<{ lat: number; lon: number } | null>(null);
 
   useEffect(() => {
     api<Options>("/v1/options")
@@ -82,14 +87,21 @@ export default function Discover() {
       .catch((e) => setError((e as Error).message));
   }, []);
 
-  async function run() {
+  async function run(nearMe = false) {
     setLoading(true);
     setError("");
     setRows(null);
     try {
+      let at: { lat: number; lon: number } | null = null;
+      if (nearMe) {
+        at = await whereAmI();
+        setHere(at);
+      } else setHere(null);
       const res = await api<{ area: string; prospects: Row[]; count: number; limited?: boolean }>("/v1/discover", {
-        query: { metro, area, categories: cats.join(","), profile, cap },
+        query: at ? { categories: cats.join(","), profile, cap, lat: at.lat, lon: at.lon, radius_mi: radius }
+          : { metro, area, categories: cats.join(","), profile, cap },
       });
+      setSort(at ? "near" : "score");
       setRows(res.prospects);
       setTotal(res.count);
       setLimited(Boolean(res.limited));
@@ -108,6 +120,7 @@ export default function Discover() {
       && (!indieOnly || r.independent)
       && (!heats.length || heats.includes(String(r.heat))));
     if (sort === "name") out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    else if (sort === "near") out.sort((a, b) => Number(a.miles ?? 99) - Number(b.miles ?? 99))
     else if (sort === "category") out.sort((a, b) => String(a.category).localeCompare(String(b.category)) || Number(b.score) - Number(a.score));
     else out.sort((a, b) => Number(b.score) - Number(a.score));
     return out;
@@ -167,7 +180,12 @@ export default function Discover() {
         </div>
       </div>
       <div className="row" style={{ marginTop: 12 }}>
-        <button disabled={!cats.length || loading} onClick={run}>{loading ? "Searching…" : "Search"}</button>
+        <button disabled={!cats.length || loading} onClick={() => run(false)}>{loading ? "Searching…" : "Search"}</button>
+        <span className="muted">or</span>
+        <button className="ghost" disabled={!cats.length || loading} onClick={() => run(true)}>📍 Near me</button>
+        <select value={radius} onChange={(e) => setRadius(Number(e.target.value))} aria-label="How far">
+          {RADII.map((r) => <option key={r} value={r}>within {r} mi</option>)}
+        </select>
         {area && <span className="muted">Searching “{area}” instead of the metro.</span>}
         {cap > 200 && <span className="muted">Bigger searches take longer.</span>}
       </div>
@@ -224,8 +242,8 @@ export default function Discover() {
               Show map of the top {Math.min(MAP_LIMIT, view.length)}
             </label>
           </div>
-          {showMap && points.length > 0 && <LeadMap points={points} />}
-          <LeadTable rows={view} columns={cols} csvName="discover.csv" rowId={(r) => String(r.id)}
+          {showMap && points.length > 0 && <LeadMap points={points} start={here} />}
+          <LeadTable rows={view} columns={here ? [cols[0], distanceCol, ...cols.slice(1)] : cols} csvName="discover.csv" rowId={(r) => String(r.id)}
             total={total} limited={limited} details={(r) => <Details r={r} />}
             toPipeline={(r) => ({
               name: String(r.name), category: String(r.category),

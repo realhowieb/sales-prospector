@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { MapPoint } from "@/components/LeadMap";
 import { addToPipeline, api, type PipelineEntry } from "@/lib/api";
-import { lookupAddress, miles, saveRouteStops } from "@/lib/field";
+import { lookupAddress, miles, milesLabel, saveRouteStops, whereAmI } from "@/lib/field";
 import { usePlan } from "@/lib/plan";
 import { TERRITORIES, TERRITORY_NAMES } from "@/lib/territories";
 import { useTrade } from "@/lib/trades";
@@ -36,6 +36,8 @@ const TERRITORY_KEY = "fk.territory";
 const CUSTOM_KEY = "fk.customCities";
 const SEEN_KEY = "fk.today.seen";
 const SEEN_CAP = 3000;
+const NEAR_KEY = "fk.today.near";
+const NEAR = "near";
 
 const money = (v: number | null) => (v ? `$${v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : `${Math.round(v / 1e3)}K`}` : "");
 const shortDate = (iso: string | null) => {
@@ -86,6 +88,9 @@ export default function Today() {
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
   const [points, setPoints] = useState<MapPoint[] | null>(null);
+  const [near, setNear] = useState<{ cities: string[]; lat: number; lon: number } | null>(null);
+  const [dist, setDist] = useState<Record<string, number>>({});
+  const [byDistance, setByDistance] = useState(false);
   const seen = useRef<{ keys: Set<string>; at: string | null } | null>(null);
   const run = useRef(0);
 
@@ -93,7 +98,10 @@ export default function Today() {
   useEffect(() => {
     try {
       const t = localStorage.getItem(TERRITORY_KEY);
-      if (t && (t === "custom" || t in TERRITORIES)) setTerritory(t);
+      const n = JSON.parse(localStorage.getItem(NEAR_KEY) || "null");
+      if (n && Array.isArray(n.cities)) setNear(n);
+      if (t === NEAR && n) setTerritory(NEAR);
+      else if (t && (t === "custom" || t in TERRITORIES)) setTerritory(t);
       setCustom(localStorage.getItem(CUSTOM_KEY) ?? "");
     } catch {}
     seen.current = readSeen();
@@ -101,7 +109,7 @@ export default function Today() {
     api<{ entries: PipelineEntry[] }>("/v1/pipeline").then((r) => setSaved(new Set(r.entries.map((e) => e.prospect_id)))).catch(() => {});
   }, []);
 
-  const cities = territory === "custom" ? custom : territory;
+  const cities = territory === NEAR ? (near?.cities.join(", ") ?? "") : territory === "custom" ? custom : territory;
 
   useEffect(() => {
     if (!ready || !cities.trim()) return;
@@ -110,6 +118,8 @@ export default function Today() {
     setFailed({});
     setPoints(null);
     setPicked(new Set());
+    setDist({});
+    setByDistance(false);
     const today = new Date().toLocaleDateString("en-CA");
     const got: FeedItem[] = [];
     let left = SOURCES.length;
@@ -141,12 +151,51 @@ export default function Today() {
   const counts = (g: Group) => all.filter((i) => i.group === g);
   const shown = all
     .filter((i) => (group === "all" || i.group === group) && (!onlyNew || isNew(i)))
-    .sort((a, b) => Number(isNew(b)) - Number(isNew(a)) || (b.date ?? "").localeCompare(a.date ?? "") || b.score - a.score);
+    .sort((a, b) => byDistance
+      ? (dist[a.id] ?? 999) - (dist[b.id] ?? 999)
+      : Number(isNew(b)) - Number(isNew(a)) || (b.date ?? "").localeCompare(a.date ?? "") || b.score - a.score);
   const newCount = all.filter(isNew).length;
 
   function pickTerritory(t: string) {
+    if (t === NEAR) return void findNearMe();
     setTerritory(t);
     try { localStorage.setItem(TERRITORY_KEY, t); } catch {}
+  }
+
+  /** Use the cities around where the rep is standing as the territory. */
+  async function findNearMe() {
+    setMsg({ kind: "info", text: "Finding the cities around you…" });
+    try {
+      const at = await whereAmI();
+      const r = await api<{ cities: { city: string; miles: number }[] }>("/v1/near", { query: { lat: at.lat, lon: at.lon } });
+      const n = { cities: r.cities.map((c) => c.city), ...at };
+      setNear(n);
+      setTerritory(NEAR);
+      setMsg(null);
+      try {
+        localStorage.setItem(NEAR_KEY, JSON.stringify(n));
+        localStorage.setItem(TERRITORY_KEY, NEAR);
+      } catch {}
+    } catch (e) {
+      setMsg({ kind: "error", text: (e as Error).message });
+    }
+  }
+
+  /** Distance from the rep to each lead (looked up once and remembered on the phone), nearest first. */
+  async function sortByDistance() {
+    let at: { lat: number; lon: number };
+    try {
+      at = await whereAmI();
+    } catch (e) {
+      return setMsg({ kind: "error", text: (e as Error).message });
+    }
+    const list = shown.filter(knockable);
+    setMsg({ kind: "info", text: `Measuring how far ${Math.min(list.length, 40)} leads are (first time only; it remembers addresses)…` });
+    const found = await locate(list, 40, (n) => setBusy(`dist:${n}`));
+    setBusy("");
+    setMsg(null);
+    setDist(Object.fromEntries(found.map((i) => [i.id, miles(at, i)])));
+    setByDistance(true);
   }
 
   async function add(i: FeedItem) {
@@ -220,9 +269,11 @@ export default function Today() {
 
       <div className="row today-tools">
         <select value={territory} onChange={(e) => pickTerritory(e.target.value)} aria-label="Territory">
+          <option value={NEAR}>📍 Near me{near && territory === NEAR ? ` (${near.cities.slice(0, 3).join(", ")}${near.cities.length > 3 ? "…" : ""})` : ""}</option>
           {TERRITORY_NAMES.map((t) => <option key={t}>{t}</option>)}
           {custom && <option value="custom">My cities: {custom}</option>}
         </select>
+        {territory === NEAR && <button className="ghost small" onClick={findNearMe} title="Use where you are now">↻ Update location</button>}
         <span className="spacer" />
         {loading.length > 0 ? (
           <span className="muted">Loading {loading.map((s) => s.label.toLowerCase()).join(", ")}…</span>
@@ -249,6 +300,13 @@ export default function Today() {
       <div className="row today-actions">
         {!firstLook && <label className="check-label"><input type="checkbox" checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> Only new</label>}
         <span className="spacer" />
+        {byDistance ? (
+          <button className="ghost small" onClick={() => setByDistance(false)}>Newest first</button>
+        ) : (
+          <button className="ghost small" disabled={!shown.some(knockable) || Boolean(busy)} onClick={sortByDistance}>
+            {busy.startsWith("dist:") ? `Measuring ${busy.slice(5)}…` : "📏 Nearest first"}
+          </button>
+        )}
         <button className="ghost small" disabled={!shown.length || Boolean(busy)} onClick={showMap}>
           {busy.startsWith("map:") ? `Mapping ${busy.slice(4)}…` : "🗺️ Show on map"}
         </button>
@@ -285,6 +343,7 @@ export default function Today() {
                   {isNew(i) && <span className="tag new">New</span>}
                   <div className="muted tc-meta">
                     <span className={`tag g-${i.group}`}>{GROUPS.find((g) => g.id === i.group)?.label}</span>
+                    {dist[i.id] !== undefined && <b className="tc-dist">{milesLabel(dist[i.id])}</b>}
                     {" "}{i.source_label}{i.date ? ` · ${i.date_label} ${shortDate(i.date)}` : ""}{i.address ? ` · ${i.address}` : ""}
                   </div>
                 </div>

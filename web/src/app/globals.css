@@ -386,3 +386,4 @@ table.mini th, table.mini td { padding: 4px 12px 4px 0; text-align: left; }
   .today-list { grid-template-columns: 1fr; }
   .stage-steps li span { font-size: 0.6rem; }
 }
+.tc-dist { margin-right: 6px; color: var(--text); }
