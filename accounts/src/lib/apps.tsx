@@ -19,11 +19,11 @@ export const APPS: App[] = [
     href: "https://payday.hsfinest.com", action: "Open Payday" },
   { key: "crew", name: "Crew", pitch: "Team leaderboards, contests and territories for sales managers and their reps.",
     href: "https://crew.hsfinest.com", action: "Open Crew" },
-  { key: "miles", name: "Miles", pitch: "Log business miles and expenses and see what they save you at tax time.",
+  { key: "miles", name: "Miles", pitch: "Log business miles, expenses and tolls (with pay-by reminders) and see what they save you at tax time.",
     href: "https://miles.hsfinest.com", action: "Open Miles" },
   { key: "closer", name: "Closer", pitch: "Write the quote at the table, get it signed on your phone, record the deposit. It's Won in FirstKnock and logged in Payday.",
     href: "https://closer.hsfinest.com", action: "Open Closer" },
-  { key: "tollguard", name: "TollGuard", client: "TollGuard", pitch: "Keep tolls, tickets and rental charges from turning into penalties.",
+  { key: "tollguard", name: "TollGuard", client: "TollGuard", pitch: "The desktop app for drivers and fleets: tolls, tickets and rental charges. Reps can track tolls in Miles instead.",
     href: "/tollguard/", action: "Connect TollGuard" },
 ];
 

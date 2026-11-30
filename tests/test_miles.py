@@ -10,6 +10,7 @@ try:
     import api.main as main
     from api import limits
     from api import miles as m
+    from api import tolls
     from api import spots
     from api.auth import User, current_user, get_settings
     from api.settings import Settings
@@ -79,19 +80,19 @@ class MilesRouteTests(unittest.TestCase):
         main.app.dependency_overrides.clear()
 
     def test_add_trip_and_free_limit(self):
-        with mock.patch.object(m, "count_since", return_value=0), \
+        with mock.patch.object(m, "count_since", return_value=0), mock.patch.object(tolls, "count_since", return_value=0), \
                 mock.patch.object(m, "create_row", side_effect=lambda s, u, t, row: {**row, "id": 9}) as create:
             r = self.client.post("/v1/miles/trips", json={"trip_date": "2026-11-30", "miles": 18.2, "purpose": "Knocking San Mateo"})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(create.call_args.args[2], "miles_trips")
         self.pro = False
-        with mock.patch.object(m, "count_since", return_value=m.FREE_ENTRIES_PER_MONTH):
+        with mock.patch.object(m, "count_since", return_value=m.FREE_ENTRIES_PER_MONTH - 1), mock.patch.object(tolls, "count_since", return_value=1):
             r = self.client.post("/v1/miles/expenses", json={"amount": 20, "category": "gas"})
         self.assertEqual(r.status_code, 402)
 
     def test_summary_route(self):
         with mock.patch.object(m, "list_rows", side_effect=lambda s, u, t, y=None: TRIPS if t == "miles_trips" else EXPENSES), \
-                mock.patch.object(m, "get_rate", return_value=0.70):
+                mock.patch.object(m, "get_rate", return_value=0.70), mock.patch.object(tolls, "list_tolls", return_value=[]):
             r = self.client.get("/v1/miles-summary", params={"year": 2026, "today": "2026-11-30"})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["total_deduction"], 106.45)

@@ -2,7 +2,7 @@
 
 Trips (`miles_trips`) and expenses (`miles_expenses`) live in Supabase (migrations/033_miles.sql), scoped to the
 signed-in person and written only with the service key. `summary` turns a year of them into the deduction
-(miles x the per-mile rate the rep sets, plus expenses by category). `route_suggestions` turns the stops a rep
+(miles x the per-mile rate the rep sets, plus expenses by category, plus paid business tolls from api/tolls.py). `route_suggestions` turns the stops a rep
 checked off on a saved FirstKnock knock route into suggested trips for that day: an estimate (straight-line
 distance between stops times a road factor) that the rep checks and edits before saving. Everything but the
 Supabase calls is pure, for tests.
@@ -81,7 +81,10 @@ def clean_expense(body: dict) -> dict:
 # --------------------------------------------------------------------------- #
 # The year in numbers
 # --------------------------------------------------------------------------- #
-def summary(trips: list[dict], expenses: list[dict], year: int, rate: float, today: date) -> dict:
+def summary(trips: list[dict], expenses: list[dict], year: int, rate: float, today: date, tolls: list[dict] | None = None) -> dict:
+    """The year's deduction. Paid business tolls and parking from the Tolls tab count under "Tolls & parking";
+    fines and late fees are reported but not deducted."""
+    from api import tolls as tolls_mod
     t = [x for x in trips if (d := _d(x.get("trip_date"))) and d.year == year]
     e = [x for x in expenses if (d := _d(x.get("spent_on"))) and d.year == year]
     miles = round(sum(float(x.get("miles") or 0) for x in t), 1)
@@ -89,6 +92,8 @@ def summary(trips: list[dict], expenses: list[dict], year: int, rate: float, tod
     by_cat = {k: 0.0 for k in CATEGORIES}
     for x in e:
         by_cat[x.get("category") if x.get("category") in by_cat else "other"] += _money(x.get("amount"))
+    toll_year = tolls_mod.year_totals(tolls or [], year)
+    by_cat["tolls"] += toll_year["deductible"]
     spent = round(sum(by_cat.values()), 2)
     months = []
     for m in range(1, 13):
@@ -101,7 +106,8 @@ def summary(trips: list[dict], expenses: list[dict], year: int, rate: float, tod
     this_week = round(sum(float(x.get("miles") or 0) for x in t if _d(x["trip_date"]) >= week_start), 1)
     return {"year": year, "rate": rate, "miles": miles, "mileage_deduction": mileage,
             "expenses": spent, "by_category": [{"category": k, "label": CATEGORIES[k], "amount": round(v, 2)} for k, v in by_cat.items() if v],
-            "total_deduction": round(mileage + spent, 2), "trips": len(t), "this_week_miles": this_week, "months": months}
+            "total_deduction": round(mileage + spent, 2), "trips": len(t),
+            "tolls": {"deductible": toll_year["deductible"], "fines": toll_year["fines"]}, "this_week_miles": this_week, "months": months}
 
 
 def route_suggestions(routes: list[dict], logged_refs: set[str], tz=LOCAL_TZ) -> list[dict]:

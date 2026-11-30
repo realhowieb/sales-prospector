@@ -65,7 +65,7 @@ export default function ThisYear() {
       {s && (
         <>
           <div className="stats">
-            <div className="stat good"><b>{money0(s.total_deduction)}</b><span>Total write-off</span><small>miles + expenses</small></div>
+            <div className="stat good"><b>{money0(s.total_deduction)}</b><span>Total write-off</span><small>miles, expenses &amp; tolls</small></div>
             <div className="stat"><b>{s.miles.toLocaleString()}</b><span>Business miles</span><small>{s.this_week_miles} this week</small></div>
             <div className="stat"><b>{money0(s.mileage_deduction)}</b><span>Mileage deduction</span><small>at ${s.rate.toFixed(2)}/mile · <Link href="/settings/">change</Link></small></div>
             <div className="stat"><b>{money0(s.expenses)}</b><span>Expenses</span><small>{s.by_category.slice(0, 2).map((c) => c.label).join(", ") || "none yet"}</small></div>
