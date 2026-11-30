@@ -20,6 +20,9 @@ Referrals (referrals.hsfinest.com): GET/POST /v1/referrers · PUT /v1/referrers/
   GET/POST /v1/public/referral/{code}   (no sign-in: the page a customer's friend fills in)
 Booked (booked.hsfinest.com): GET/PUT /v1/booking-page · GET /v1/bookings · POST /v1/bookings/{id}/cancel
   GET/POST /v1/public/booking/{code} · POST /v1/public/booking-cancel   (no sign-in: the booking page)
+Closer (closer.hsfinest.com): GET/POST /v1/quotes · GET/PUT/DELETE /v1/quotes/{id} · POST /v1/quotes/{id}/void
+  POST /v1/quotes/{id}/reopen · POST /v1/quotes/{id}/deposit · GET/PUT /v1/closer-profile
+  GET /v1/public/quote/{code} · POST /v1/public/quote/{code}/sign   (no sign-in: the signing page)
 GET  /v1/discover                     businesses in an area by category, scored (lat/lon/radius_mi: around the rep)
 GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}   (a PUT with `visit` also records a door knock)
 GET  /v1/stats?days=28                 the rep's door knocks, answers and wins
@@ -43,6 +46,7 @@ OpenAPI docs at /docs.
 from __future__ import annotations
 
 import base64
+import logging
 import threading
 from typing import Literal
 import time
@@ -71,11 +75,14 @@ from api import spots as spots_mod
 from api import miles as miles_mod
 from api import referrals as ref_mod
 from api import booked as booked_mod
+from api import closer as closer_mod
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
 from api import cache
 from api.cache import cached
 from api.settings import Settings, load_settings
+
+log = logging.getLogger("api")
 from prospecting_core import PRODUCT_PROFILES
 
 VERSION = "1.0.0"
@@ -800,6 +807,150 @@ def booking_public_book(code: str, body: BookingIn, request: Request, settings: 
 def booking_public_cancel(body: BookingCancel, request: Request, settings: Settings = Depends(get_settings)) -> dict:
     limits.limit(f"book-cancel:{_client_ip(request)}", 20, 3600, "Too many tries. Try again later.")
     return booked_mod.cancel_by_token(settings, body.token)
+
+
+# --------------------------------------------------------------------------- #
+# Closer: quote, sign on screen, record the deposit
+# --------------------------------------------------------------------------- #
+class QuoteLine(BaseModel):
+    desc: str = Field("", max_length=200)
+    qty: float = 1
+    price: float = 0
+
+
+class QuoteIn(BaseModel):
+    title: str = Field("", max_length=120)
+    customer_name: str = Field("", max_length=120)
+    customer_email: str | None = Field(None, max_length=160)
+    customer_phone: str | None = Field(None, max_length=40)
+    address: str | None = Field(None, max_length=200)
+    prospect_id: str | None = Field(None, max_length=200)
+    items: list[QuoteLine] = Field(default_factory=list, max_length=40)
+    discount: float = 0
+    tax_rate: float = 0
+    deposit_due: float = 0
+    terms: str = Field("", max_length=4000)
+    valid_until: date | None = None
+    commission: float = 0
+
+
+class CloserProfileIn(BaseModel):
+    company: str = Field("", max_length=80)
+    rep_name: str = Field("", max_length=80)
+    phone: str = Field("", max_length=40)
+    terms: str = Field("", max_length=4000)
+    tax_rate: float = 0
+    deposit_percent: float = 0
+
+
+class DepositIn(BaseModel):
+    amount: float = Field(0, ge=0, le=10_000_000)
+    method: str = Field("cash", max_length=20)
+    on: date | None = None
+    note: str = Field("", max_length=300)
+
+
+class SignIn(BaseModel):
+    name: str = Field("", max_length=120)
+    signature: str = Field(..., max_length=closer_mod.MAX_SIGNATURE_BYTES * 2)
+    agree: bool = False
+
+
+@app.get("/v1/closer-profile")
+def closer_profile_get(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return {"profile": closer_mod.get_profile(settings, user.id), "free_quotes_per_month": closer_mod.FREE_QUOTES_PER_MONTH,
+            "methods": closer_mod.METHODS}
+
+
+@app.put("/v1/closer-profile")
+def closer_profile_put(body: CloserProfileIn, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return {"profile": closer_mod.save_profile(settings, user, closer_mod.clean_profile(body.model_dump()))}
+
+
+@app.get("/v1/quotes")
+def quotes_list(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return {"quotes": closer_mod.list_quotes(settings, user)}
+
+
+@app.post("/v1/quotes")
+def quotes_create(body: QuoteIn, today: date | None = None, user: User = Depends(current_user),
+                  settings: Settings = Depends(get_settings)) -> dict:
+    if not user.pro and closer_mod.count_month(settings, user, local_today(today)) >= closer_mod.FREE_QUOTES_PER_MONTH:
+        raise HTTPException(402, f"Free accounts can write {closer_mod.FREE_QUOTES_PER_MONTH} quotes a month. "
+                                 f"Upgrade to {billing.PLAN_NAME} for unlimited.")
+    return closer_mod.create_quote(settings, user, closer_mod.clean_quote(body.model_dump(mode="json")))
+
+
+@app.get("/v1/quotes/{quote_id}")
+def quotes_get(quote_id: int, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return closer_mod.get_quote(settings, user, quote_id, with_signature=True)
+
+
+@app.put("/v1/quotes/{quote_id}")
+def quotes_update(quote_id: int, body: QuoteIn, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return closer_mod.update_quote(settings, user, quote_id, closer_mod.clean_quote(body.model_dump(mode="json")))
+
+
+@app.post("/v1/quotes/{quote_id}/void")
+def quotes_void(quote_id: int, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return closer_mod.set_status(settings, user, quote_id, "void")
+
+
+@app.post("/v1/quotes/{quote_id}/reopen")
+def quotes_reopen(quote_id: int, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return closer_mod.set_status(settings, user, quote_id, "open")
+
+
+@app.delete("/v1/quotes/{quote_id}")
+def quotes_delete(quote_id: int, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    closer_mod.delete_quote(settings, user, quote_id)
+    return {"ok": True}
+
+
+@app.post("/v1/quotes/{quote_id}/deposit")
+def quotes_deposit(quote_id: int, body: DepositIn, today: date | None = None, user: User = Depends(current_user),
+                   settings: Settings = Depends(get_settings)) -> dict:
+    return closer_mod.record_deposit(settings, user, quote_id, round(body.amount, 2), body.method, body.on or local_today(today), body.note)
+
+
+@app.get("/v1/public/quote/{code}")
+def quote_public(code: str, request: Request, settings: Settings = Depends(get_settings)) -> dict:
+    """The signing page: the quote as the customer sees it. No sign-in."""
+    limits.limit(f"quote-view:{_client_ip(request)}", 240, 3600, "Too many requests. Try again later.")
+    q = closer_mod.by_code(settings, code)
+    return closer_mod.public_view(q, closer_mod.get_profile(settings, q["owner_user_id"]))
+
+
+@app.post("/v1/public/quote/{code}/sign")
+def quote_public_sign(code: str, body: SignIn, request: Request, settings: Settings = Depends(get_settings)) -> dict:
+    ip = _client_ip(request)
+    limits.limit(f"quote-sign:{ip}", 10, 3600, "Too many tries. Try again later.")
+    if not body.agree:
+        raise HTTPException(422, "Tick the box to agree to the quote and its terms.")
+    q, owner = closer_mod.sign(settings, code, body.name, body.signature, ip)
+    _log_closer_sale(settings, owner, q)
+    return closer_mod.public_view(q, closer_mod.get_profile(settings, owner.id))
+
+
+def _log_closer_sale(settings: Settings, owner: User, q: dict) -> None:
+    """Log a signed quote in Payday, with the rep's default payout rule. Never undoes the signature: a free
+    account at its monthly limit, or Payday not being set up, just skips it."""
+    try:
+        owner = User(id=owner.id, email=owner.email, pro=booked_mod.owner_is_pro(settings, owner.id))
+        sold_on = closer_mod.signed_day(q)
+        if not owner.pro and payday.count_logged_since(settings, owner, sold_on.replace(day=1)) >= billing.PAYDAY_FREE_SALES:
+            return
+        sale = payday.clean_sale(closer_mod.sale_for(q, sold_on))
+        default = next((r for r in payday.list_rules(settings, owner) if r.get("is_default")), None)
+        if default and (sale["commission"] or not prules.splits_commission(default)):
+            sale["rule_id"] = default["id"]
+        planned = _apply_rule(settings, owner, sale)
+        created = payday.create_sale(settings, owner, sale, q.get("prospect_id"))
+        if planned:
+            payday.add_payouts(settings, owner, created["id"], planned)
+        closer_mod.link_sale(settings, q["id"], created["id"])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Closer: Payday sale not logged: %s", getattr(exc, "detail", exc))
 
 
 @app.get("/v1/near")

@@ -93,7 +93,7 @@ export default function Home() {
         <ul className="app-grid">
           {APPS.map((app) => {
             const grant = grantFor(app);
-            const status = app.key === "firstknock" || app.key === "payday" || app.key === "crew" || app.key === "miles" || app.key === "referrals" || app.key === "booked"
+            const status = app.key === "firstknock" || app.key === "payday" || app.key === "crew" || app.key === "miles" || app.key === "referrals" || app.key === "booked" || app.key === "closer"
               ? { on: true, text: "Uses this sign-in" }
               : grant ? { on: true, text: `Connected ${day(grant.granted_at)}` }
               : grants === null ? { on: false, text: "Checking…" }

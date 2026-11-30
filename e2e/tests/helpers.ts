@@ -6,6 +6,7 @@ export const CREW = "http://localhost:4403";
 export const MILES = "http://localhost:4404";
 export const REFERRALS = "http://localhost:4405";
 export const BOOKED = "http://localhost:4406";
+export const CLOSER = "http://localhost:4407";
 const API = "http://localhost:8000";
 
 /** Sign the browser in as a test rep, the way Supabase stores a session (cookie for HS Finest sign-in, localStorage otherwise). */

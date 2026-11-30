@@ -32,6 +32,8 @@ PERSONAL_TABLES = [
     ("referral_profiles", "user_id"),
     ("bookings", "owner_user_id"),
     ("booking_pages", "user_id"),
+    ("quotes", "owner_user_id"),
+    ("closer_profiles", "user_id"),
     ("payday_settings", "user_id"),
     ("lead_digests", "user_id"),
     ("crew_members", "user_id"),

@@ -305,6 +305,12 @@ export default function Pipeline() {
                         💵 Log in Payday
                       </button>
                     )}
+                    {e.stage !== "Won" && e.stage !== "Passed" && (
+                      <a className="button ghost" title="Write a quote they can sign on your phone (Closer by HS Finest). Signing marks this lead Won."
+                        href={`https://closer.hsfinest.com/quote/?prospect=${encodeURIComponent(e.prospect_id)}&name=${encodeURIComponent(e.name || "")}&address=${encodeURIComponent(e.address || "")}&phone=${encodeURIComponent(e.phone || "")}`}>
+                        ✍️ Write a quote
+                      </a>
+                    )}
                     {e.stage === "Won" && (
                       <a className="button ghost" href={`https://referrals.hsfinest.com/?customer=${encodeURIComponent(e.name || "")}&contact=${encodeURIComponent(e.phone || "")}`}
                         title="Send this customer a referral link (Referrals by HS Finest)">🤝 Ask for referrals</a>
