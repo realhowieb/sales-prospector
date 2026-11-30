@@ -136,13 +136,27 @@ unlimited. API: `api/referrals.py` (public routes rate-limited per address and p
 Setup: run [`migrations/034_referrals.sql`](migrations/034_referrals.sql); add `https://referrals.hsfinest.com` to
 `WEB_ORIGINS`; Render static site `cd referrals && npm ci && npm run build`, publish `referrals/out`.
 
+## Booked (booked.hsfinest.com): "come back later" becomes a booked time
+
+*Booked by HS Finest*: the rep sets their hours (days and times, visit length, gap between visits, notice needed,
+how far ahead, time zone) and gets a booking link to text when someone says "not a good time". The homeowner opens
+`booked.hsfinest.com/b/?c=CODE` (no sign-in), picks a day and a time (shown in their own time zone) and leaves
+their name, email and address (or phone for phone calls). Both sides get a confirmation email (with an add-to-Google-
+Calendar link and a one-tap cancel link for the homeowner); the daily job sends a reminder the day before. Each
+booking becomes a FirstKnock pipeline lead (`book-<id>`, follow-up on the booking day), and cancelling clears that
+follow-up. A database index stops two bookings taking the same time. Free: 10 bookings a month; Sales Pro:
+unlimited. API: `api/booked.py` (public routes rate-limited per address, with a honeypot field). Reminders are
+email only for now. Setup: run [`migrations/035_booked.sql`](migrations/035_booked.sql); add
+`https://booked.hsfinest.com` to `WEB_ORIGINS`; Render static site `cd booked && npm ci && npm run build`,
+publish `booked/out`.
+
 ## Checks
 
 - `pytest` runs the API and core logic tests.
-- [`e2e/`](e2e/) clicks through the main flows of the FirstKnock, Payday and Crew websites in a real browser
+- [`e2e/`](e2e/) clicks through the main flows of the FirstKnock, Payday, Crew, Miles, Referrals and Booked websites in a real browser
   (Playwright), against a fake API: adding Discover leads to the pipeline, phone layout, a saved route
   check-off, logging a Payday sale and the free limit, and joining a Crew team. Build the sites with
-  `NEXT_PUBLIC_SUPABASE_URL=https://e2e.supabase.co` (and `NEXT_PUBLIC_ACCOUNTS_URL` for Payday and Crew),
+  `NEXT_PUBLIC_SUPABASE_URL=https://e2e.supabase.co` (and `NEXT_PUBLIC_ACCOUNTS_URL` for the others),
   then `cd e2e && npm install && npx playwright test`. CI runs both on every pull request.
 - Error alerts: set `SENTRY_DSN` on the FirstKnock API (Render) to send unexpected errors to Sentry.
 

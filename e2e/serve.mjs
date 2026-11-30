@@ -1,10 +1,10 @@
-// Serves the built static sites for the browser checks: FirstKnock :4401, Payday :4402, Crew :4403, Miles :4404, Referrals :4405.
+// Serves the built static sites for the browser checks: FirstKnock :4401, Payday :4402, Crew :4403, Miles :4404, Referrals :4405, Booked :4406.
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
-const sites = { 4401: "../web/out", 4402: "../payday/out", 4403: "../crew/out", 4404: "../miles/out", 4405: "../referrals/out" };
+const sites = { 4401: "../web/out", 4402: "../payday/out", 4403: "../crew/out", 4404: "../miles/out", 4405: "../referrals/out", 4406: "../booked/out" };
 const types = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".json": "application/json",
   ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json", ".txt": "text/plain" };
 

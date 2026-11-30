@@ -7,6 +7,7 @@
   --cw: #2f5bd3; --cw-soft: #e5ecfc;
   --mi: #b4650b; --mi-soft: #fbefdc;
   --rf: #be2d5c; --rf-soft: #fde7ee;
+  --bk: #6a43d6; --bk-soft: #efeafd;
   --bg: #f6f6f3;
   --panel: #ffffff;
   --text: #15171b;
@@ -31,6 +32,7 @@
     --cw: #8aa8ff; --cw-soft: #1a2547;
     --mi: #f2b14a; --mi-soft: #33240d;
     --rf: #ff8fb0; --rf-soft: #3a1724;
+    --bk: #b9a4ff; --bk-soft: #241a45;
     --bg: #111412;
     --panel: #191d1b;
     --text: #e8ece9;
@@ -229,3 +231,6 @@ button.primary { min-height: 48px; font-size: 1rem; }
 .app-icon.referrals { background: var(--rf-soft); color: var(--rf); }
 .promo.referrals { border-color: color-mix(in srgb, var(--rf) 35%, var(--line)); background: linear-gradient(135deg, var(--rf-soft), var(--panel) 70%); }
 .promo.referrals .promo-tag, .promo.referrals .promo-cta { color: var(--rf); }
+.app-icon.booked { background: var(--bk-soft); color: var(--bk); }
+.promo.booked { border-color: color-mix(in srgb, var(--bk) 35%, var(--line)); background: linear-gradient(135deg, var(--bk-soft), var(--panel) 70%); }
+.promo.booked .promo-tag, .promo.booked .promo-cta { color: var(--bk); }
