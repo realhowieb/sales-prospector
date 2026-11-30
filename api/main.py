@@ -26,6 +26,7 @@ Closer (closer.hsfinest.com): GET/POST /v1/quotes · GET/PUT/DELETE /v1/quotes/{
   GET /v1/public/quote/{code} · POST /v1/public/quote/{code}/sign   (no sign-in: the signing page)
 GET  /v1/discover                     businesses in an area by category, scored (lat/lon/radius_mi: around the rep)
 GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}   (a PUT with `visit` also records a door knock)
+POST /v1/pipeline-read-card          a business card photo -> lead details (the photo isn't kept)
 GET  /v1/stats?days=28                 the rep's door knocks, answers and wins
 GET/POST /v1/routes · GET/PUT/DELETE /v1/routes/{id} · POST /v1/routes/{id}/visit   saved knock routes
 GET/PUT /v1/digest · POST /v1/digest/test   lead email settings (daily or weekly) / send a test now
@@ -77,6 +78,7 @@ from api import miles as miles_mod
 from api import tolls as tolls_mod
 from api import referrals as ref_mod
 from api import booked as booked_mod
+from api import cards as cards_mod
 from api import closer as closer_mod
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
@@ -527,6 +529,24 @@ def spots_read_sign(body: SignPhoto, user: User = Depends(current_user)) -> dict
     out = spots_mod.read_sign(image, body.media_type)
     if not out:
         raise HTTPException(422, "Couldn't read a sign in that photo. Try a closer shot, or type the details.")
+    return out
+
+
+@app.post("/v1/pipeline-read-card")
+def pipeline_read_card(body: SignPhoto, user: User = Depends(current_user)) -> dict:
+    """Read a business card the rep was handed at the door. The photo isn't kept."""
+    if not spots_mod.ai_available():
+        raise HTTPException(503, "Reading cards isn't turned on for this server. Type the details instead.")
+    limits.limit(f"card:{user.id}", 40, 3600, "That's a lot of cards for one hour. Type the details, or try again later.")
+    try:
+        image = base64.b64decode(body.image.split(",", 1)[-1], validate=True)
+    except ValueError as exc:
+        raise HTTPException(422, "That photo didn't come through. Try again.") from exc
+    if len(image) > 5_000_000:
+        raise HTTPException(422, "That photo is too big. Try again (the app shrinks it first).")
+    out = cards_mod.read_card(image, body.media_type)
+    if not out:
+        raise HTTPException(422, "Couldn't read a business card in that photo. Try a closer, flatter shot, or type the details.")
     return out
 
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import AddLead from "@/components/AddLead";
 import PipelineTabs from "@/components/PipelineTabs";
 import { api, downloadCsv, parseCsv, toCsv, type Options, type PipelineEntry } from "@/lib/api";
 import { PAYDAY_URL } from "@/lib/planData";
@@ -14,6 +15,8 @@ const EXPORT_COLS = ["name", "category", "stage", "next_follow_up", "last_contac
 
 /** Where a saved lead came from, by its id. */
 function sourceOf(id: string): string {
+  if (id.startsWith("card-")) return "🪪 Card";
+  if (id.startsWith("manual-")) return "✋ Added by you";
   if (id.startsWith("ref-")) return "🤝 Referral";
   if (id.startsWith("book-")) return "📅 Booked";
   if (id.startsWith("quote-")) return "✍️ Quote";
@@ -33,7 +36,8 @@ export default function Pipeline() {
   const [entries, setEntries] = useState<PipelineEntry[] | null>(null);
   const [stages, setStages] = useState<string[]>(["New lead", "Contacted", "Qualified", "Won", "Passed"]);
   const [filter, setFilter] = useState("All");
-  const [source, setSource] = useState("All");   // where leads came from: Referral, Booked, Discover…
+  const [source, setSource] = useState("All");
+  const [adding, setAdding] = useState(false);   // where leads came from: Referral, Booked, Discover…
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [saving, setSaving] = useState<string>("");
@@ -181,8 +185,18 @@ export default function Pipeline() {
   return (
     <div className="page">
       <PipelineTabs />
-      <h1>My Pipeline</h1>
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <h1 style={{ margin: 0 }}>My Pipeline</h1>
+        <button onClick={() => setAdding((a) => !a)}>{adding ? "Close" : "＋ Add a lead"}</button>
+      </div>
       <p className="lede">Leads you&apos;ve saved, soonest follow-up first, plus friends your customers referred and callbacks people booked. Saved to your account, so they&apos;re here on any device.</p>
+      {adding && (
+        <AddLead onClose={() => setAdding(false)} onAdded={(e) => {
+          setEntries((prev) => [e, ...(prev ?? []).filter((x) => x.prospect_id !== e.prospect_id)]);
+          setAdding(false);
+          setInfo(`Added ${e.name} to your pipeline.`);
+        }} />
+      )}
       {error && <div className="notice error">{error}</div>}
       {info && <div className="notice info">{info}</div>}
       {!entries && !error && <p className="muted">Loading…</p>}
@@ -261,7 +275,7 @@ export default function Pipeline() {
                   <header>
                     <b>{e.name || e.prospect_id}</b>
                     <span className="tag">{e.category}</span>
-                    {["🤝 Referral", "📅 Booked", "✍️ Quote"].includes(sourceOf(e.prospect_id)) && <span className="tag src">{sourceOf(e.prospect_id)}</span>}
+                    {["🤝 Referral", "📅 Booked", "✍️ Quote", "🪪 Card"].includes(sourceOf(e.prospect_id)) && <span className="tag src">{sourceOf(e.prospect_id)}</span>}
                     <span style={{ flex: 1 }} />
                     {isDue(e) && <span className={`tag ${late ? "overdue" : "today"}`}>{late ? "Overdue" : "Call today"}</span>}
                   </header>
