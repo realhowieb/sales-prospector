@@ -91,6 +91,7 @@ export default function Today() {
   const [near, setNear] = useState<{ cities: string[]; lat: number; lon: number } | null>(null);
   const [dist, setDist] = useState<Record<string, number>>({});
   const [byDistance, setByDistance] = useState(false);
+  const [spotHits, setSpotHits] = useState(0);
   const seen = useRef<{ keys: Set<string>; at: string | null } | null>(null);
   const run = useRef(0);
 
@@ -107,6 +108,13 @@ export default function Today() {
     seen.current = readSeen();
     setReady(true);
     api<{ entries: PipelineEntry[] }>("/v1/pipeline").then((r) => setSaved(new Set(r.entries.map((e) => e.prospect_id)))).catch(() => {});
+    // Spots with something new this week: someone may be moving into a vacancy the rep logged.
+    api<{ spots: { status: string; matches: { found_on: string }[] }[] }>("/v1/spots")
+      .then((r) => {
+        const week = new Date(Date.now() - 7 * 86400000).toLocaleDateString("en-CA");
+        setSpotHits(r.spots.filter((s) => s.status !== "closed" && s.matches.some((m) => m.found_on >= week)).length);
+      })
+      .catch(() => {});
   }, []);
 
   const cities = territory === NEAR ? (near?.cities.join(", ") ?? "") : territory === "custom" ? custom : territory;
@@ -316,6 +324,11 @@ export default function Today() {
         {picked.size > 0 && <button className="small" onClick={routePicked}>Route these {picked.size}</button>}
       </div>
 
+      {spotHits > 0 && (
+        <Link href="/spots/" className="notice ok spot-alert">
+          🔔 {spotHits === 1 ? "One of your spots has" : `${spotHits} of your spots have`} new activity this week: someone may be moving in. See it →
+        </Link>
+      )}
       {msg && <div className={`notice ${msg.kind}`}>{msg.text}</div>}
       {Object.keys(failed).length > 0 && (
         <div className="notice info">

@@ -387,3 +387,27 @@ table.mini th, table.mini td { padding: 4px 12px 4px 0; text-align: left; }
   .stage-steps li span { font-size: 0.6rem; }
 }
 .tc-dist { margin-right: 6px; color: var(--text); }
+
+/* Spots */
+.spot-start { margin: 8px 0 14px; }
+button.big { font-size: 1.05rem; padding: 12px 18px; }
+.spot-form { display: grid; gap: 12px; margin-bottom: 12px; }
+.spot-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.spot-grid label { display: grid; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+.spot-grid .wide { grid-column: 1 / -1; }
+.spot-sign { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 0.9rem; }
+.spots .spacer { flex: 1; }
+.tabs .count { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--bar); color: var(--text); font-size: 0.75rem; }
+.spot-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 10px; }
+.spot-card { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid #8a9490; border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 8px; align-content: start; }
+.spot-card.watching { border-left-color: #5b8def; }
+.spot-card.tenant_found { border-left-color: #ef6a4f; }
+.spot-card.won { border-left-color: var(--ok); }
+.spot-card header b { font-size: 1rem; }
+.spot-card header .tag.new { margin-left: 8px; }
+.spot-broker { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; font-size: 0.9rem; }
+.spot-matches { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 0.88rem; }
+.spot-matches li { padding: 6px 8px; border-radius: 6px; background: var(--bar); overflow-wrap: anywhere; }
+.spot-matches li.fresh { background: var(--accent-soft); }
+.spot-alert { display: block; text-decoration: none; font-weight: 600; }
+@media (max-width: 720px) { .spot-list { grid-template-columns: 1fr; } button.big { width: 100%; } }

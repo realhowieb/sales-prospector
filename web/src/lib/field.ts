@@ -275,3 +275,38 @@ export function whereAmI(): Promise<{ lat: number; lon: number }> {
 }
 
 export const milesLabel = (m: number) => (m < 0.1 ? "here" : m < 10 ? `${m.toFixed(1)} mi` : `${Math.round(m)} mi`);
+
+/** The street address at a point (OpenStreetMap), for logging a spot from the sidewalk. */
+export async function addressAt(lat: number, lon: number): Promise<{ address: string; city: string }> {
+  const q = new URLSearchParams({ lat: String(lat), lon: String(lon), format: "json", zoom: "18", addressdetails: "1" });
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?${q}`, { headers: { Accept: "application/json" } });
+    if (!res.ok) return { address: "", city: "" };
+    const a = ((await res.json()) as { address?: Record<string, string> }).address ?? {};
+    const street = [a.house_number, a.road].filter(Boolean).join(" ");
+    return { address: street, city: a.city || a.town || a.village || a.suburb || "" };
+  } catch {
+    return { address: "", city: "" };
+  }
+}
+
+/** A photo shrunk to at most `max` px on its long side, as JPEG base64 (no data: prefix), for sending. */
+export async function shrinkPhoto(file: File, max = 1600): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error("Couldn't open that photo."));
+      i.src = url;
+    });
+    const scale = Math.min(1, max / Math.max(img.width, img.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.width * scale);
+    c.height = Math.round(img.height * scale);
+    c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.82).split(",", 2)[1];
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
