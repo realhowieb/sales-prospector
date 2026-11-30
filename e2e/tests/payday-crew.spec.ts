@@ -176,3 +176,15 @@ test("Apps menu: switch from Crew to another HS Finest app", async ({ page, cont
   await expect(acct.getByRole("menuitem", { name: "Your HS Finest account" })).toHaveAttribute("href", "https://accounts.hsfinest.com/");
   await expect(acct.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
 });
+
+test("Payday and Crew can be installed to the home screen", async ({ page, request }) => {
+  for (const [site, name] of [[PAYDAY, "Payday"], [CREW, "Crew"]] as const) {
+    await page.goto(`${site}/welcome/`);
+    const href = await page.locator('link[rel="manifest"]').getAttribute("href");
+    expect(href).toBe("/manifest.webmanifest");
+    await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute("href", /apple-touch-icon\.png/);
+    const manifest = await (await request.get(`${site}${href}`)).json();
+    expect(manifest).toMatchObject({ short_name: name, display: "standalone", start_url: "/" });
+    for (const icon of manifest.icons) expect((await request.get(`${site}${icon.src}`)).status(), icon.src).toBe(200);
+  }
+});
