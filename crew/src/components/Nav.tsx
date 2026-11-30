@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ACCOUNTS_URL, accountsLogoutUrl } from "@/lib/supabase";
+import { accountsLogoutUrl } from "@/lib/supabase";
 import { useSession } from "./AuthGate";
+import AccountMenu from "./AccountMenu";
+import AppSwitcher from "./AppSwitcher";
 import HsfMark from "./HsfMark";
 
 const LINKS = [
@@ -27,8 +29,8 @@ export default function Nav() {
         ))}
       </nav>
       <div className="account">
-        <a className="muted email" href={`${ACCOUNTS_URL}/`} title="Your HS Finest account">{session.user.email}</a>
-        <button className="ghost" onClick={() => location.assign(accountsLogoutUrl(`${location.origin}/welcome/`))}>Sign out</button>
+        <AppSwitcher current="crew" />
+        <AccountMenu email={session.user.email ?? ""} onSignOut={() => location.assign(accountsLogoutUrl(`${location.origin}/welcome/`))} />
       </div>
     </header>
   );

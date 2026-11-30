@@ -157,3 +157,22 @@ test("Crew: a rep joins with a code and lands on the leaderboard", async ({ page
   await expect(page.getByText("marcus (you)")).toBeVisible();
   expect(calls.find((c) => c.path === "/v1/crew/join")!.body).toMatchObject({ code: "K7MP2QXR" });
 });
+
+test("Apps menu: switch from Crew to another HS Finest app", async ({ page, context }) => {
+  await signIn(context);
+  await fakeApi(page, { "GET /v1/me": () => ({ plan: "free", plan_source: null, limits: {} }), "GET /v1/crew": () => ({ team: null }) });
+  await page.goto(`${CREW}/`);
+  await page.getByRole("button", { name: /Apps/ }).click();
+  const menu = page.getByRole("menu", { name: "HS Finest apps" });
+  await expect(menu.getByRole("menuitem", { name: /Payday/ })).toHaveAttribute("href", "https://payday.hsfinest.com/");
+  await expect(menu.getByRole("menuitem", { name: /FirstKnock/ })).toHaveAttribute("href", "https://firstknock.hsfinest.com/today/");
+  await expect(menu.getByRole("menuitem", { name: /Crew/ })).toContainText("You're here");
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  // The account button: initial in a circle, opens the email, the account link and Sign out.
+  await page.getByRole("button", { name: "Your account" }).click();
+  const acct = page.getByRole("menu", { name: "Your account" });
+  await expect(acct).toContainText("rep@example.com");
+  await expect(acct.getByRole("menuitem", { name: "Your HS Finest account" })).toHaveAttribute("href", "https://accounts.hsfinest.com/");
+  await expect(acct.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+});
