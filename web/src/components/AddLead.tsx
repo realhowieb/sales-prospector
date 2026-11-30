@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { api, ApiError, type PipelineEntry } from "@/lib/api";
-import { localDate, shrinkPhoto } from "@/lib/field";
+import { addressAt, localDate, shrinkPhoto, whereAmI } from "@/lib/field";
 
 type Card = { business: string; person: string; title: string; phone: string; email: string; website: string; address: string; hours: string; kind: string };
 const blank = (): Card => ({ business: "", person: "", title: "", phone: "", email: "", website: "", address: "", hours: "", kind: "" });
@@ -28,6 +28,7 @@ export default function AddLead({ onAdded, onClose }: { onAdded: (e: PipelineEnt
   const [stage, setStage] = useState("Contacted");
   const [follow, setFollow] = useState(tomorrow());
   const [scanned, setScanned] = useState(false);
+  const [spot, setSpot] = useState<{ lat: number; lon: number } | null>(null);   // where the rep stood, for the route
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
   const photo = useRef<HTMLInputElement>(null);
@@ -40,12 +41,32 @@ export default function AddLead({ onAdded, onClose }: { onAdded: (e: PipelineEnt
       const r = await api<Card>("/v1/pipeline-read-card", { method: "POST", body: { image: await shrinkPhoto(file), media_type: "image/jpeg" } });
       setC((x) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, r[k as keyof Card] || v])) as Card);
       setScanned(true);
-      setMsg({ kind: "ok", text: "Filled in from the card. Check the phone number, then save. (The photo isn't kept.)" });
+      setMsg({ kind: "ok", text: r.address ? "Filled in from the card. Check the phone number, then save. (The photo isn't kept.)"
+        : "Filled in from the card, but it had no address we could read. Tap 📍 I'm here if you're at the business. (The photo isn't kept.)" });
     } catch (err) {
       setMsg({ kind: "error", text: (err as Error).message });
     } finally {
       setBusy("");
       if (photo.current) photo.current.value = "";
+    }
+  }
+
+  /** At the door: fill the address from where the rep is standing (and keep the map spot for routes). */
+  async function here() {
+    setBusy("here");
+    setMsg({ kind: "info", text: "Finding the address where you are…" });
+    try {
+      const at = await whereAmI();
+      setSpot(at);
+      const where = await addressAt(at.lat, at.lon);
+      const full = [where.address, where.city].filter(Boolean).join(", ");
+      if (full) set("address", full);
+      setMsg(full ? { kind: "ok", text: `Address set to ${full}. Add the suite number if there is one.` }
+        : { kind: "info", text: "Got your location, but no street address for it. Type the address; the map spot is saved for your route." });
+    } catch (err) {
+      setMsg({ kind: "error", text: (err as Error).message });
+    } finally {
+      setBusy("");
     }
   }
 
@@ -59,6 +80,7 @@ export default function AddLead({ onAdded, onClose }: { onAdded: (e: PipelineEnt
       name: (c.business || c.person).trim(), category: c.kind.trim() || "Met at the door", stage,
       note: cardNote(c, note), next_follow_up: follow || null, outcome: stage === "Contacted" ? "Talked to owner" : "",
       address: c.address.trim() || null, phone: c.phone.trim() || null,
+      ...(spot ? { lat: spot.lat, lon: spot.lon } : {}),
       ...(stage === "Contacted" ? { last_contacted: today, visit: "Talked to owner", visit_id: `${id}-1`, visit_date: today } : {}),
     };
     try {
@@ -67,6 +89,7 @@ export default function AddLead({ onAdded, onClose }: { onAdded: (e: PipelineEnt
       setC(blank());
       setNote("");
       setScanned(false);
+      setSpot(null);
       setFollow(tomorrow());
     } catch (err) {
       const text = (err as Error).message;
@@ -94,7 +117,14 @@ export default function AddLead({ onAdded, onClose }: { onAdded: (e: PipelineEnt
       <label>Who to ask for<input value={c.person} onChange={(e) => set("person", e.target.value)} maxLength={120} placeholder="Owner or manager" /></label>
       <label>Phone<input type="tel" value={c.phone} onChange={(e) => set("phone", e.target.value)} maxLength={60} /></label>
       <label>Email<input type="email" value={c.email} onChange={(e) => set("email", e.target.value)} maxLength={120} /></label>
-      <label className="wide">Address<input value={c.address} onChange={(e) => set("address", e.target.value)} maxLength={300} placeholder="Street, suite, city" /></label>
+      <label className="wide">Address
+        <span className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
+          <input value={c.address} onChange={(e) => { set("address", e.target.value); }} maxLength={300} placeholder="Street, suite, city" style={{ flex: 1, minWidth: 0 }} />
+          <button type="button" className="ghost small" disabled={busy === "here"} onClick={here} title="Use the address where you're standing">
+            {busy === "here" ? "Finding…" : "📍 I'm here"}
+          </button>
+        </span>
+      </label>
       <label>Website<input value={c.website} onChange={(e) => set("website", e.target.value)} maxLength={120} /></label>
       <label>Hours<input value={c.hours} onChange={(e) => set("hours", e.target.value)} maxLength={160} placeholder="When to catch the owner" /></label>
       <label>Type of business<input value={c.kind} onChange={(e) => set("kind", e.target.value)} maxLength={120} placeholder="Restaurant" /></label>

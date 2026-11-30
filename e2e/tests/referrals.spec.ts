@@ -116,3 +116,30 @@ test("My Pipeline: add a lead met at the door by scanning their business card", 
   expect((put.body as { note: string }).note).toBe("Email: deedeerestaurant@gmail.com\nWeb: deedees-restaurant.com\nHours: Wed–Mon 11:30–2:45, 5:30–8:45; closed Tue\nOwner in after 3");
   await expect(page.locator(".card").first().getByText("🪪 Card")).toBeVisible();
 });
+
+test("Add a lead: no address on the card, so 📍 I'm here fills it from where the rep stands", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 37.3519, longitude: -121.9469 });
+  await page.route("https://nominatim.openstreetmap.org/**", (r) => r.fulfill({ status: 200, contentType: "application/json",
+    body: JSON.stringify({ address: { house_number: "341", road: "Lafayette Street", city: "Santa Clara" } }) }));
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => ({ stages: ["New lead", "Contacted", "Qualified", "Won", "Passed"] }),
+    "GET /v1/pipeline": () => ({ entries: [] }),
+    "POST /v1/pipeline-read-card": () => ({ business: "deedee's Homestyle Restaurant", person: "", title: "", phone: "(408) 261-0568",
+      email: "", website: "", address: "", hours: "", kind: "Restaurant" }),
+    "PUT /v1/pipeline/*": (c) => ({ ...(c.body as object) }),
+  });
+  await page.goto(`${FIRSTKNOCK}/pipeline/`);
+  await page.getByRole("button", { name: "＋ Add a lead" }).click();
+  const jpeg = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64");
+  await page.getByLabel("Photo of the business card").setInputFiles({ name: "card.jpg", mimeType: "image/jpeg", buffer: jpeg });
+  await expect(page.getByText(/no address we could read/)).toBeVisible();
+  await page.getByRole("button", { name: "📍 I'm here" }).click();
+  await expect(page.getByPlaceholder("Street, suite, city")).toHaveValue("341 Lafayette Street, Santa Clara");
+  await page.getByPlaceholder("Street, suite, city").fill("341 Lafayette Street Suite 101, Santa Clara");
+  await page.getByRole("button", { name: "Save to pipeline" }).click();
+  await expect(page.getByText("Added deedee's Homestyle Restaurant to your pipeline.")).toBeVisible();
+  expect(calls.find((c) => c.method === "PUT")!.body).toMatchObject({ address: "341 Lafayette Street Suite 101, Santa Clara", lat: 37.3519, lon: -121.9469 });
+});
