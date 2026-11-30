@@ -274,20 +274,71 @@ export function whereAmI(): Promise<{ lat: number; lon: number }> {
   });
 }
 
+/**
+ * Where the rep is standing right now, as precisely as the phone can tell within a few seconds: a fresh GPS fix
+ * (never a cached one), keeping the most accurate reading until it's within ~20 m. For logging a storefront,
+ * where a stale or rough fix lands on the wrong building. `accuracy` is in metres.
+ */
+export function whereAmIExactly(maxWaitMs = 8000): Promise<{ lat: number; lon: number; accuracy: number }> {
+  return new Promise((resolve, reject) => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) return reject(new Error("This browser can't share your location."));
+    let best: { lat: number; lon: number; accuracy: number } | null = null;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      navigator.geolocation.clearWatch(id);
+      clearTimeout(timer);
+      if (best) resolve(best);
+      else reject(new Error("Couldn't get your location. Allow location for this site in your browser settings, then try again."));
+    };
+    const id = navigator.geolocation.watchPosition(
+      (p) => {
+        const r = { lat: p.coords.latitude, lon: p.coords.longitude, accuracy: Math.round(p.coords.accuracy ?? 9999) };
+        if (!best || r.accuracy < best.accuracy) best = r;
+        if (r.accuracy <= 20) finish();
+      },
+      () => finish(),
+      { enableHighAccuracy: true, timeout: maxWaitMs, maximumAge: 0 },
+    );
+    const timer = setTimeout(finish, maxWaitMs);
+  });
+}
+
 export const milesLabel = (m: number) => (m < 0.1 ? "here" : m < 10 ? `${m.toFixed(1)} mi` : `${Math.round(m)} mi`);
 
-/** The street address at a point (OpenStreetMap), for logging a spot from the sidewalk. */
+type Reverse = { lat?: string; lon?: string; address?: Record<string, string> };
+const metres = (lat1: number, lon1: number, lat2: number, lon2: number) => {
+  const k = Math.PI / 180, x = (lon2 - lon1) * k * Math.cos(((lat1 + lat2) / 2) * k), y = (lat2 - lat1) * k;
+  return Math.sqrt(x * x + y * y) * 6_371_000;
+};
+
+/**
+ * The street address at a point (OpenStreetMap), for logging a spot from the sidewalk. Storefronts first: a shop or
+ * office with a numbered address within ~60 m beats the nearest address point, which in a shopping center is often a
+ * house on the street behind it.
+ */
 export async function addressAt(lat: number, lon: number): Promise<{ address: string; city: string }> {
-  const q = new URLSearchParams({ lat: String(lat), lon: String(lon), format: "json", zoom: "18", addressdetails: "1" });
-  try {
-    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?${q}`, { headers: { Accept: "application/json" } });
-    if (!res.ok) return { address: "", city: "" };
-    const a = ((await res.json()) as { address?: Record<string, string> }).address ?? {};
-    const street = [a.house_number, a.road].filter(Boolean).join(" ");
-    return { address: street, city: a.city || a.town || a.village || a.suburb || "" };
-  } catch {
-    return { address: "", city: "" };
-  }
+  const ask = async (layer: string): Promise<Reverse | null> => {
+    const q = new URLSearchParams({ lat: String(lat), lon: String(lon), format: "jsonv2", zoom: "18", addressdetails: "1", layer });
+    try {
+      const res = await fetch(`https://nominatim.openstreetmap.org/reverse?${q}`, { headers: { Accept: "application/json" } });
+      return res.ok ? ((await res.json()) as Reverse) : null;
+    } catch {
+      return null;
+    }
+  };
+  const parts = (r: Reverse | null) => {
+    const a = r?.address ?? {};
+    return { street: [a.house_number, a.road].filter(Boolean).join(" "), numbered: Boolean(a.house_number && a.road),
+      city: a.city || a.town || a.village || a.suburb || "" };
+  };
+  const poi = await ask("poi");
+  const p = parts(poi);
+  if (p.numbered && poi?.lat && poi?.lon && metres(lat, lon, Number(poi.lat), Number(poi.lon)) <= 60) return { address: p.street, city: p.city };
+  await new Promise((r) => setTimeout(r, 1100));   // OpenStreetMap asks for at most one lookup a second
+  const plain = parts(await ask("address"));
+  return { address: plain.street || p.street, city: plain.city || p.city };
 }
 
 /** A photo shrunk to at most `max` px on its long side, as JPEG base64 (no data: prefix), for sending. */

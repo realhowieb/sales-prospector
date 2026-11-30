@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { addToPipeline, api, type PipelineEntry } from "@/lib/api";
-import { addressAt, shrinkPhoto, whereAmI } from "@/lib/field";
+import { addressAt, shrinkPhoto, whereAmIExactly } from "@/lib/field";
 
 type Kind = "for_lease" | "vacant" | "coming_soon" | "construction";
 type Status = "watching" | "tenant_found" | "won" | "closed";
@@ -65,13 +65,29 @@ export default function Spots() {
     setMsg({ kind: "info", text: "Getting your location…" });
     setDraft(blank());
     try {
-      const at = await whereAmI();
+      const at = await whereAmIExactly();
       const where = await addressAt(at.lat, at.lon);
       setDraft((d) => ({ ...(d ?? blank()), lat: at.lat, lon: at.lon, address: where.address, city: where.city }));
-      setMsg(where.address ? null : { kind: "info", text: "Got your location. Type the street address, it couldn't be looked up." });
+      setMsg(!where.address ? { kind: "info", text: "Got your location. Type the street address, it couldn't be looked up." }
+        : at.accuracy > 40 ? { kind: "info", text: `Your location is rough right now (within about ${at.accuracy} m), so check the address. Reading the sign can fill in the unit number.` }
+        : { kind: "info", text: "Check the street number: in a shopping center it can be a door or two off. Reading the sign fills in the unit if it shows one." });
     } catch (e) {
       setMsg({ kind: "error", text: `${(e as Error).message} You can type the address instead.` });
     }
+  }
+
+  /** The sign or door shows the real address or unit: a full street address replaces the GPS guess; a bare unit is added to it. */
+  function withUnit(current: string, fromSign?: string): string {
+    const shown = (fromSign ?? "").trim();
+    if (!shown) return current;
+    if (/\d+\s+\S+.*\b(st|street|ave|avenue|blvd|boulevard|dr|drive|rd|road|way|ln|lane|ct|court|pl|place|pkwy|expy|hwy)\b/i.test(shown)) return shown;
+    if (/^(unit|suite|ste|#)/i.test(shown) || /^\d{2,6}[a-z]?$/i.test(shown)) {
+      const unit = /^\d/.test(shown) ? `Unit ${shown}` : shown;
+      const num = shown.replace(/^\D+/, "");
+      const already = new RegExp(`(^|[^\\d])${num}([^\\d]|$)`).test(current);   // "10065 E Estates Dr" already has unit 10065
+      return current && !already ? `${current}, ${unit}` : current || unit;
+    }
+    return current;
   }
 
   async function readSign(file: File) {
@@ -79,13 +95,14 @@ export default function Spots() {
     setMsg({ kind: "info", text: "Reading the sign…" });
     try {
       const image = await shrinkPhoto(file);
-      const r = await api<Partial<Draft> & { note?: string; kind?: Kind | null }>("/v1/spots/read-sign", { method: "POST", body: { image, media_type: "image/jpeg" } });
+      const r = await api<Partial<Draft> & { note?: string; kind?: Kind | null; address?: string }>("/v1/spots/read-sign", { method: "POST", body: { image, media_type: "image/jpeg" } });
       setDraft((d) => {
         const cur = d ?? blank();
         return {
           ...cur,
           broker_name: r.broker_name || cur.broker_name, broker_company: r.broker_company || cur.broker_company,
           broker_phone: r.broker_phone || cur.broker_phone, broker_email: r.broker_email || cur.broker_email,
+          address: withUnit(cur.address ?? "", r.address),
           kind: r.kind || cur.kind, note: [cur.note, r.note].filter(Boolean).join(" · ").slice(0, 300),
         };
       });

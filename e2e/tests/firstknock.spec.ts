@@ -269,6 +269,32 @@ test("Today: route the closest 10 (the stop count is remembered)", async ({ page
   await expect(page.getByRole("button", { name: "📍 Route the closest 10" })).toBeVisible();   // remembered
 });
 
+test("Spots: in a shopping center, the storefront's address beats the house behind it, and the sign adds the unit", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 37.3230, longitude: -122.0100, accuracy: 12 });
+  await page.route("https://nominatim.openstreetmap.org/**", (route) => {
+    const poi = new URL(route.request().url()).searchParams.get("layer") === "poi";
+    const body = poi
+      ? { lat: "37.32305", lon: "-122.01010", address: { house_number: "10045", road: "East Estates Drive", city: "Cupertino" } }   // the shop, ~10 m away
+      : { lat: "37.32390", lon: "-122.01080", address: { house_number: "19541", road: "Richwood Drive", city: "Cupertino" } };   // the house behind
+    return route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body) });
+  });
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+    "GET /v1/spots": () => ({ spots: [], sign_reader: true, kinds: {} }),
+    "POST /v1/spots/read-sign": () => ({ broker_name: "", broker_company: "", broker_phone: "", broker_email: "", address: "Unit 5",
+      note: "Windows papered over", kind: "vacant" }),
+  });
+  await page.goto(`${FIRSTKNOCK}/spots/`);
+  await page.getByRole("button", { name: "📍 Spot a vacancy here" }).click();
+  await expect(page.getByLabel("Address")).toHaveValue("10045 East Estates Drive");
+  const jpeg = Buffer.from("/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=", "base64");
+  await page.getByLabel(/Photo of the sign/).setInputFiles({ name: "sign.jpg", mimeType: "image/jpeg", buffer: jpeg });
+  await expect(page.getByLabel("Address")).toHaveValue("10045 East Estates Drive, Unit 5");
+});
+
 test("Spots: log a for-lease building from the sidewalk, read the sign, see a tenant show up", async ({ page, context }) => {
   await signIn(context, { pro: true });
   await context.grantPermissions(["geolocation"]);

@@ -139,9 +139,10 @@ SIGN_SCHEMA = {
         "broker_company": {"type": "string", "description": "The brokerage or landlord company, or empty."},
         "broker_phone": {"type": "string", "description": "The main phone number on the sign, as printed, or empty."},
         "broker_email": {"type": "string", "description": "An email address on the sign, or empty."},
+        "address": {"type": "string", "description": "The property's own street address or unit/suite number if the sign or storefront shows it (e.g. '10065 E Estates Dr' or 'Unit 10065'), not the broker's office address; or empty."},
         "note": {"type": "string", "description": "Other useful text: square footage, 'coming soon: <tenant>', uses allowed. Short."},
     },
-    "required": ["is_sign", "kind", "broker_name", "broker_company", "broker_phone", "broker_email", "note"],
+    "required": ["is_sign", "kind", "broker_name", "broker_company", "broker_phone", "broker_email", "address", "note"],
     "additionalProperties": False,
 }
 SIGN_SYSTEM = ("You read photos of commercial real-estate signs (For Lease, Available, Coming Soon, construction "
@@ -191,7 +192,7 @@ def read_sign(image: bytes, media_type: str) -> dict | None:
         return None
     if not data.get("is_sign"):
         return None
-    return {k: (data.get(k) or "").strip()[:120] for k in ("broker_name", "broker_company", "broker_phone", "broker_email", "note")} | {
+    return {k: (data.get(k) or "").strip()[:120] for k in ("broker_name", "broker_company", "broker_phone", "broker_email", "address", "note")} | {
         "kind": data.get("kind") if data.get("kind") in KINDS else None}
 
 
