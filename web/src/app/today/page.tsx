@@ -41,6 +41,8 @@ const SEEN_CAP = 3000;
 const NEAR_KEY = "fk.today.near";
 const NEAR = "near";
 const NEAR_FRESH_MS = 60 * 60 * 1000;   // re-check where the rep is after an hour
+const CLOSEST_KEY = "fk.today.closest";
+const CLOSEST_CHOICES = [5, 10, 15, 20, 25];
 const FILTER_KEY = "fk.today.filters";
 const PAGE = 30;
 type Filters = { q: string; sources: Source[]; cities: string[]; category: string; days: number; fit: number };
@@ -108,6 +110,7 @@ export default function Today() {
   const run = useRef(0);
   const session = useSession();
   const [firstRun, setFirstRun] = useState(false);
+  const [howMany, setHowMany] = useState(15);   // stops for "Route the closest", remembered on this phone
 
   // Same territory as Trigger Leads; what was on screen last time, for the "New" badges.
   useEffect(() => {
@@ -124,6 +127,8 @@ export default function Today() {
       // A brand-new rep: ask what they sell and where they knock, once, before loading the feed.
       else if (!session?.user.user_metadata?.onboarded) setFirstRun(true);
       setCustom(localStorage.getItem(CUSTOM_KEY) ?? "");
+      const stops = Number(localStorage.getItem(CLOSEST_KEY));
+      if (CLOSEST_CHOICES.includes(stops)) setHowMany(stops);
     } catch {}
     seen.current = readSeen();
     try {
@@ -331,18 +336,20 @@ export default function Today() {
     router.push("/route/?from=picked");
   }
 
-  /** The five closest leads to where the rep is standing, straight into a knock route. */
+  /** The closest leads (5 to 25) to where the rep is standing, straight into a knock route. */
   async function routeClosest() {
     if (!navigator.geolocation) return setMsg({ kind: "error", text: "This browser can't share your location." });
     setMsg({ kind: "info", text: "Getting your location…" });
     navigator.geolocation.getCurrentPosition(async (p) => {
       const here = { lat: p.coords.latitude, lon: p.coords.longitude };
       const list = shown.filter(knockable);
-      setMsg({ kind: "info", text: `Finding the closest of ${Math.min(list.length, 30)} leads…` });
-      const found = await locate(list, 30, (n) => setBusy(`near:${n}`));
+      // Check about three leads per stop wanted, so the closest ones are really the closest.
+      const check = Math.min(list.length, Math.max(30, howMany * 3), 75);
+      setMsg({ kind: "info", text: `Finding the closest ${howMany} of ${check} leads… (the first time takes longer; addresses are remembered)` });
+      const found = await locate(list, check, (n) => setBusy(`near:${n}`));
       setBusy("");
       if (!found.length) return setMsg({ kind: "error", text: "Couldn't place any of these leads on the map." });
-      const closest = found.sort((a, b) => miles(here, a) - miles(here, b)).slice(0, 5);
+      const closest = found.sort((a, b) => miles(here, a) - miles(here, b)).slice(0, howMany);
       saveRouteStops(closest.map(toStop));
       router.push("/route/?from=picked");
     }, () => setMsg({ kind: "error", text: "Couldn't get your location. Allow location for this site, or pick leads and tap Route these." }),
@@ -462,9 +469,15 @@ export default function Today() {
         <button className="ghost small" disabled={!shown.length || Boolean(busy)} onClick={showMap}>
           {busy.startsWith("map:") ? `Mapping ${busy.slice(4)}…` : "🗺️ Show on map"}
         </button>
-        <button className="small" disabled={!shown.some(knockable) || Boolean(busy)} onClick={routeClosest}>
-          {busy.startsWith("near:") ? `Checking ${busy.slice(5)}…` : "📍 Route the closest 5"}
-        </button>
+        <span className="closest-group">
+          <button className="small" disabled={!shown.some(knockable) || Boolean(busy)} onClick={routeClosest}>
+            {busy.startsWith("near:") ? `Checking ${busy.slice(5)}…` : `📍 Route the closest ${howMany}`}
+          </button>
+          <select className="small" aria-label="How many stops" value={howMany} disabled={Boolean(busy)}
+            onChange={(e) => { const n = Number(e.target.value); setHowMany(n); try { localStorage.setItem(CLOSEST_KEY, String(n)); } catch {} }}>
+            {CLOSEST_CHOICES.map((n) => <option key={n} value={n}>{n} stops</option>)}
+          </select>
+        </span>
         {picked.size > 0 && <button className="small" onClick={routePicked}>Route these {picked.size}</button>}
       </div>
 

@@ -506,3 +506,7 @@ button.big { font-size: 1.05rem; padding: 12px 18px; }
 .hours-row .times { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .hours-row input[type="time"] { width: 150px; }
 @media (max-width: 720px) { .ref-grid { grid-template-columns: 1fr; } .hours-row { grid-template-columns: 1fr; } }
+
+/* Route the closest N: the button and its stop count stay together */
+.closest-group { display: inline-flex; gap: 4px; align-items: center; }
+.closest-group select { width: auto; padding: 4px 6px; font-size: 0.82rem; }
