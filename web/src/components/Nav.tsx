@@ -9,6 +9,7 @@ import { useSession } from "./AuthGate";
 import AccountMenu from "./AccountMenu";
 import AppSwitcher from "./AppSwitcher";
 import HsfMark from "./HsfMark";
+import { PIPELINE_PATHS } from "./PipelineTabs";
 
 const LINKS = [
   { href: "/today/", label: "Today" },
@@ -27,7 +28,7 @@ export default function Nav() {
   const router = useRouter();
   const trade = useTrade();
   const { pro } = usePlan();
-  if (!session) return null;
+  if (!session || pathname.startsWith("/r/")) return null;  // the public referral page stands alone
   return (
     <header className="topbar">
       <Link href="/today/" className="brand">
@@ -35,7 +36,7 @@ export default function Nav() {
       </Link>
       <nav>
         {LINKS.map((l) => (
-          <Link key={l.href} href={l.href} className={pathname === l.href ? "active" : ""}>
+          <Link key={l.href} href={l.href} className={pathname === l.href || (l.href === "/pipeline/" && PIPELINE_PATHS.some((p) => pathname.startsWith(p))) ? "active" : ""}>
             {l.label}
           </Link>
         ))}

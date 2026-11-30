@@ -154,3 +154,27 @@ export type SavedRoute = {
   visits: Record<string, { outcome: string; at: string }>; created_at?: string; updated_at?: string;
 };
 export type SavedRouteSummary = { id: number; name: string; stops: number; visited: number; updated_at: string };
+
+// --- Referrals (customer referral links; friends become leads) and Booked (callback booking links) ----------------
+export type Referrer = { id: number; code: string; customer_name: string; customer_contact: string | null; reward: string | null;
+  note: string | null; active: boolean; created_at: string };
+export type Referral = { id: number; referrer_id: number; name: string; phone: string | null; email: string | null; address: string | null;
+  note: string | null; prospect_id: string | null; reward_status: "none" | "owed" | "paid"; reward_paid_on: string | null; created_at: string; stage: string };
+export type ReferralProfile = { display_name: string; company: string; blurb: string };
+export const referralLink = (code: string) => `${typeof location !== "undefined" ? location.origin : "https://firstknock.hsfinest.com"}/r/?c=${code}`;
+export function shortDay(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+export type Hours = Record<string, string[][]>;
+export type BookingPage = { code: string; display_name: string; company: string; title: string; location_kind: "in_person" | "phone";
+  location_note: string; duration_min: number; buffer_min: number; hours: Hours; tz: string; horizon_days: number; notice_hours: number; active: boolean };
+export type Booking = { id: number; starts_at: string; ends_at: string; name: string; phone: string | null; email: string; address: string | null;
+  note: string | null; status: "booked" | "cancelled"; prospect_id: string | null; created_at: string };
+/** The booking page customers open stays on booked.hsfinest.com. */
+export const BOOKED_URL = (process.env.NEXT_PUBLIC_BOOKED_URL ?? "https://booked.hsfinest.com").replace(/\/$/, "");
+export const bookingLink = (code: string) => `${BOOKED_URL}/b/?c=${code}`;
+export const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+

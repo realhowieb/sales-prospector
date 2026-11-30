@@ -9,7 +9,7 @@ const SessionContext = createContext<Session | null>(null);
 export const useSession = () => useContext(SessionContext);
 
 const MARKETING_PATHS = ["/welcome/", "/for/"];
-const PUBLIC_PATHS = ["/login/", "/reset/", ...MARKETING_PATHS];
+const PUBLIC_PATHS = ["/login/", "/reset/", "/r/", ...MARKETING_PATHS];  // /r/: the page a customer's friend fills in
 
 export default function AuthGate({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);

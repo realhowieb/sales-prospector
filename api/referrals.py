@@ -1,7 +1,7 @@
 """Referrals by HS Finest: happy customers send their friends to the rep, and each friend lands in the rep's pipeline.
 
 A rep makes a referral link for a customer (`referrers`, with an unguessable code). The customer shares it; a friend
-opens referrals.hsfinest.com/r/?c=CODE, sees "<customer's first name> recommends <rep> at <company>", and leaves
+opens firstknock.hsfinest.com/r/?c=CODE (referrals.hsfinest.com links forward there), sees "<customer's first name> recommends <rep> at <company>", and leaves
 their details. That creates a `referrals` row and a FirstKnock pipeline lead (prospect_id ref-<id>) for the rep.
 Each referral's progress is read from that lead's stage, and a reward the rep promised becomes "owed" when the lead
 is Won, until the rep marks it paid. Stored in Supabase (migrations/034_referrals.sql), service key only.

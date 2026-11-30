@@ -2,8 +2,11 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { api, day, linkFor, type Profile, type Referral, type Referrer } from "@/lib/api";
-import { FREE_LINKS, usePlan } from "@/lib/plan";
+import PipelineTabs from "@/components/PipelineTabs";
+import { api, referralLink as linkFor, shortDay as day, type ReferralProfile as Profile, type Referral, type Referrer } from "@/lib/api";
+import { FREE_LIMITS, usePlan } from "@/lib/plan";
+
+const FREE_LINKS = FREE_LIMITS.referral_links;
 
 type Data = { referrers: Referrer[]; referrals: Referral[]; profile: Profile };
 const blank = { customer_name: "", customer_contact: "", reward: "", note: "" };
@@ -40,6 +43,48 @@ function Share({ r, p }: { r: Referrer; p: Profile }) {
   );
 }
 
+function YourPage() {
+  const [p, setP] = useState<Profile | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  useEffect(() => { api<Profile>("/v1/referral-profile").then(setP).catch((e) => setMsg({ kind: "error", text: e.message })); }, []);
+  if (!p) return msg ? <div className="notice error">{msg.text}</div> : null;
+  return (
+    <section id="your-page" style={{ marginTop: 24 }}>
+      <h2>Your referral page</h2>
+      <p className="muted" style={{ marginTop: 0 }}>What a customer&apos;s friend sees when they open a referral link. Your email and phone are never shown.</p>
+      <form className="panel form" onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setMsg(null);
+        try {
+          setP(await api<Profile>("/v1/referral-profile", { method: "PUT", body: p }));
+          setMsg({ kind: "ok", text: "Saved. Your links show this now." });
+        } catch (err) {
+          setMsg({ kind: "error", text: (err as Error).message });
+        } finally {
+          setBusy(false);
+        }
+      }}>
+        <label>Your name<input value={p.display_name} onChange={(e) => setP({ ...p, display_name: e.target.value })} maxLength={80} placeholder="Howie" /></label>
+        <label>Company<input value={p.company} onChange={(e) => setP({ ...p, company: e.target.value })} maxLength={80} placeholder="Acme Solar" /></label>
+        <label className="wide">A line about what you do <span className="muted">(optional)</span>
+          <input value={p.blurb} onChange={(e) => setP({ ...p, blurb: e.target.value })} maxLength={300} placeholder="Solar for homes on the Peninsula: free estimate, no pressure." />
+        </label>
+        <div className="row wide">
+          <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+          {msg && <span className={`notice ${msg.kind}`}>{msg.text}</span>}
+        </div>
+      </form>
+      <section className="panel" style={{ marginTop: 14 }}>
+        <p className="muted" style={{ marginTop: 0 }}>Preview</p>
+        <h2 style={{ margin: "0 0 4px" }}>Maria recommends {p.display_name || "you"}{p.company ? ` at ${p.company}` : ""}</h2>
+        {p.blurb && <p style={{ margin: 0 }}>{p.blurb}</p>}
+      </section>
+    </section>
+  );
+}
+
 export default function Links() {
   const { pro } = usePlan();
   const [data, setData] = useState<Data | null>(null);
@@ -63,7 +108,7 @@ export default function Links() {
     if (q.has("new") || q.get("customer")) {
       setForm({ ...blank, customer_name: q.get("customer") ?? "", customer_contact: q.get("contact") ?? "" });
       setOpen(true);
-      history.replaceState(null, "", "/");
+      history.replaceState(null, "", "/referrals/");
     }
   }, [load]);
 
@@ -114,11 +159,12 @@ export default function Links() {
   const noProfile = data && !data.profile.display_name;
   return (
     <div className="page">
+      <PipelineTabs />
       <h1>Referral links</h1>
-      <p className="lede">Give each happy customer a link to share. Their friends leave their details on your page and land in your FirstKnock pipeline, ready to call.</p>
-      {error && <div className="notice error">{error}{/Free accounts/.test(error) && <> <Link href="/plan/">See plans</Link></>}</div>}
+      <p className="lede">Give each happy customer a link to share. Their friends leave their details on your page and land in your pipeline as 🤝 Referral leads, ready to call.</p>
+      {error && <div className="notice error">{error}{/Free accounts/.test(error) && <> <Link href="/account/">See plans</Link></>}</div>}
       {noProfile && (
-        <div className="notice info">Add your name and company on <Link href="/profile/">Your page</Link> first, so friends know who they&apos;re signing up with.</div>
+        <div className="notice info">Add your name and company under <a href="#your-page">Your referral page</a> first, so friends know who they&apos;re signing up with.</div>
       )}
 
       {data && (
@@ -183,7 +229,7 @@ export default function Links() {
                       <span className="row" style={{ gap: 6 }}>
                         {x.reward_status === "owed" && <span className="tag owed">Reward owed</span>}
                         {x.reward_status === "paid" && <span className="tag paid">Reward paid {day(x.reward_paid_on)}</span>}
-                        <a className="small" href={`https://firstknock.hsfinest.com/pipeline/`}>Open in pipeline</a>
+                        <Link className="small" href="/pipeline/?source=referral">Open in pipeline</Link>
                       </span>
                     </li>
                   ))}
@@ -198,6 +244,7 @@ export default function Links() {
         })}
       </div>
       {data && data.referrers.length === 0 && !open && <p className="muted">No links yet. Make one for your last happy customer.</p>}
+      <YourPage />
     </div>
   );
 }

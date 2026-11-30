@@ -62,10 +62,10 @@ export const PROMOS: Promo[] = [
     cta: "Try Miles", href: "https://miles.hsfinest.com/",
   },
   {
-    id: "referrals", app: "referrals", tag: "New: Referrals", notFor: "referrals",
+    id: "referrals", app: "firstknock", tag: "New in FirstKnock", notFor: "firstknock",
     title: "Your best leads come from happy customers",
-    body: "Send each customer a referral link. Their friends leave their details and land straight in your FirstKnock pipeline.",
-    cta: "Try Referrals", href: "https://referrals.hsfinest.com/",
+    body: "Send each customer a referral link from FirstKnock. Their friends leave their details and land straight in your pipeline.",
+    cta: "Make a referral link", href: "https://firstknock.hsfinest.com/referrals/",
   },
   {
     id: "closer", app: "closer", tag: "New: Closer", notFor: "closer",
@@ -74,10 +74,10 @@ export const PROMOS: Promo[] = [
     cta: "Try Closer", href: "https://closer.hsfinest.com/",
   },
   {
-    id: "booked", app: "booked", tag: "New: Booked", notFor: "booked",
+    id: "booked", app: "firstknock", tag: "New in FirstKnock", notFor: "firstknock",
     title: "\"Not a good time\" doesn't have to be a no",
     body: "Hand them your booking link. They pick a time, get a reminder, and it lands on your FirstKnock route that day.",
-    cta: "Try Booked", href: "https://booked.hsfinest.com/",
+    cta: "Get your booking link", href: "https://firstknock.hsfinest.com/bookings/",
   },
   {
     id: "sales-pro-trial", app: "firstknock", tag: "Free for 7 days", notFor: "scanner",

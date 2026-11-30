@@ -15,10 +15,10 @@ GET  /v1/near?lat&lon                  the cities around the rep (for "Near me")
 GET/POST /v1/spots · PUT/DELETE /v1/spots/{id} · POST /v1/spots/check · POST /v1/spots/read-sign   vacant spots
 Miles (miles.hsfinest.com): GET/POST /v1/miles/trips · PUT/DELETE /v1/miles/trips/{id} · same for /v1/miles/expenses
   GET /v1/miles-summary?year · GET/PUT /v1/miles-settings · GET /v1/miles-route-suggestions · POST /v1/miles-read-receipt
-Referrals (referrals.hsfinest.com): GET/POST /v1/referrers · PUT /v1/referrers/{id} · GET /v1/referrals
+Referrals (FirstKnock → My Pipeline → Referrals; friends use /r/): GET/POST /v1/referrers · PUT /v1/referrers/{id} · GET /v1/referrals
   PUT /v1/referrals/{id}/reward · GET/PUT /v1/referral-profile
   GET/POST /v1/public/referral/{code}   (no sign-in: the page a customer's friend fills in)
-Booked (booked.hsfinest.com): GET/PUT /v1/booking-page · GET /v1/bookings · POST /v1/bookings/{id}/cancel
+Booked (managed in FirstKnock → My Pipeline → Bookings; customers book on booked.hsfinest.com): GET/PUT /v1/booking-page · GET /v1/bookings · POST /v1/bookings/{id}/cancel
   GET/POST /v1/public/booking/{code} · POST /v1/public/booking-cancel   (no sign-in: the booking page)
 Closer (closer.hsfinest.com): GET/POST /v1/quotes · GET/PUT/DELETE /v1/quotes/{id} · POST /v1/quotes/{id}/void
   POST /v1/quotes/{id}/reopen · POST /v1/quotes/{id}/deposit · GET/PUT /v1/closer-profile

@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { BOOKED, fail, fakeApi, signIn } from "./helpers";
+import { BOOKED, fail, fakeApi, FIRSTKNOCK, signIn } from "./helpers";
 
 const DEFAULT_HOURS = { "0": [["09:00", "17:00"]], "1": [["09:00", "17:00"]], "2": [["09:00", "17:00"]], "3": [["09:00", "17:00"]], "4": [["09:00", "17:00"]] };
 const PAGE = { code: "abcdefghjk", display_name: "Howie", company: "Acme Solar", title: "Free solar estimate", location_kind: "in_person", location_note: "",
   duration_min: 30, buffer_min: 15, hours: DEFAULT_HOURS, tz: "America/Los_Angeles", horizon_days: 14, notice_hours: 2, active: true };
 
-test("Booked: set your hours, get a link, see and cancel a booking", async ({ page, context }) => {
+test("FirstKnock Bookings tab: set your hours, get a link, see and cancel a booking", async ({ page, context }) => {
   await signIn(context, { pro: true });
   let saved: Record<string, unknown> | null = null;
   let bookings: Record<string, unknown>[] = [];
@@ -19,8 +19,8 @@ test("Booked: set your hours, get a link, see and cancel a booking", async ({ pa
       return { ok: true };
     },
   });
-  await page.goto(`${BOOKED}/`);
-  await page.getByRole("link", { name: "Set your hours" }).last().click();
+  await page.goto(`${FIRSTKNOCK}/bookings/`);
+  await page.getByRole("link", { name: "Set your hours" }).click();
   await page.getByLabel("Your name").fill("Howie");
   await page.getByLabel("Company").fill("Acme Solar");
   await page.getByRole("checkbox", { name: "Saturday" }).check();                // add Saturday mornings
@@ -35,8 +35,8 @@ test("Booked: set your hours, get a link, see and cancel a booking", async ({ pa
 
   bookings = [{ id: 7, starts_at: "2099-01-05T18:00:00Z", ends_at: "2099-01-05T18:30:00Z", name: "Maria Lopez", email: "maria@example.com",
     phone: "650-555-0101", address: "12 Elm St", note: null, status: "booked", prospect_id: "book-7" }];
-  await page.getByRole("link", { name: "Bookings" }).first().click();
-  await expect(page.getByLabel("Your booking link")).toHaveValue(`${BOOKED}/b/?c=abcdefghjk`);
+  await page.getByRole("link", { name: "← Bookings" }).click();
+  await expect(page.getByLabel("Your booking link")).toHaveValue("https://booked.hsfinest.com/b/?c=abcdefghjk");
   await expect(page.getByRole("link", { name: "💬 Text it" })).toHaveAttribute("href", /^sms:.*b%2F%3Fc%3Dabcdefghjk/);
   await expect(page.getByText("Maria Lopez")).toBeVisible();
   page.once("dialog", (d) => d.accept());
@@ -97,4 +97,12 @@ test("Booked: cancel from the email link, and a broken booking link says so", as
   expect(calls[0].body).toEqual({ token: "tok123" });
   await page.goto(`${BOOKED}/b/?c=nope`);
   await expect(page.getByRole("heading", { name: "This booking link isn't working" })).toBeVisible();
+});
+
+test("booked.hsfinest.com sends reps to FirstKnock (only the customer pages stay)", async ({ page }) => {
+  await page.route("https://firstknock.hsfinest.com/**", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<h1>FirstKnock</h1>" }));
+  await page.goto(`${BOOKED}/`);
+  await expect(page).toHaveURL("https://firstknock.hsfinest.com/bookings/");
+  await page.goto(`${BOOKED}/settings/`);
+  await expect(page).toHaveURL("https://firstknock.hsfinest.com/bookings/hours/");
 });
