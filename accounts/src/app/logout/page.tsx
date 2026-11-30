@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { supabase } from "@/lib/supabase";
 import { go, loginUrl, nextFromLocation } from "@/lib/next";
+import { Loading } from "@/lib/logo";
 
 /**
  * Sign out of every HS Finest app. By default this also ends sessions on other devices;
@@ -17,5 +18,5 @@ export default function Logout() {
       .catch(() => supabase.auth.signOut({ scope: "local" }))
       .finally(() => go(next || loginUrl("/")));
   }, []);
-  return <p className="muted">Signing you out…</p>;
+  return <Loading label="Signing you out" />;
 }

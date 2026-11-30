@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { Loading } from "@/lib/logo";
 import { go, loginUrl } from "@/lib/next";
 import { useSession } from "@/lib/useSession";
 
@@ -19,7 +20,7 @@ export default function TollGuard() {
     if (session === null) go(loginUrl("/tollguard/"));
   }, [session]);
 
-  if (!session) return <p className="muted">Loading…</p>;
+  if (!session) return <Loading label="Loading" />;
   return (
     <>
       <h1>Connect TollGuard</h1>

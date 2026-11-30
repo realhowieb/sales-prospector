@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Loading } from "@/lib/logo";
 import { AppIcon, APPS, type App } from "@/lib/apps";
 import { pickPromo, PromoCard } from "@/lib/promos";
+import { Mark } from "@/lib/logo";
 import { authConfigured, supabase } from "@/lib/supabase";
 import { go, nextFromLocation } from "@/lib/next";
 import { useSession } from "@/lib/useSession";
@@ -94,7 +96,7 @@ export default function Login() {
   }
 
   if (!authConfigured) return <div className="notice error">Sign-in isn&apos;t configured for this site yet.</div>;
-  if (session === undefined || session) return <p className="muted">Loading…</p>;
+  if (session === undefined || session) return <Loading label={session ? "Signing you in" : "Loading"} />;
 
   const app = APPS.find((a) => a.key === appKey);
   const promo = pickPromo(appKey, new Date().toLocaleDateString("en-CA"));
@@ -120,7 +122,7 @@ export default function Login() {
           </div>
         ) : (
           <div className="auth-app">
-            <span className="mark big">HSF</span>
+            <Mark size={56} />
             <div>
               <p className="eyebrow">HS Finest</p>
               <h2>One account, every app</h2>

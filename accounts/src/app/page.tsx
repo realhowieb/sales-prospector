@@ -1,6 +1,7 @@
 "use client";
 
 import type { OAuthGrant } from "@supabase/supabase-js";
+import { Loading } from "@/lib/logo";
 import { useCallback, useEffect, useState } from "react";
 import { authConfigured, supabase } from "@/lib/supabase";
 import { go, loginUrl, nextFromLocation } from "@/lib/next";
@@ -52,7 +53,7 @@ export default function Home() {
   }
 
   if (!authConfigured) return <div className="notice error">Sign-in isn&apos;t configured for this site yet.</div>;
-  if (session === undefined) return <p className="muted">Loading…</p>;
+  if (session === undefined) return <Loading label="Loading" />;
   if (!session) {
     return (
       <div>
