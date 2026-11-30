@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ACCOUNTS_URL, accountsLogoutUrl } from "@/lib/supabase";
 import { useSession } from "./AuthGate";
+import HsfMark from "./HsfMark";
 
 const LINKS = [
   { href: "/", label: "Leaderboard" },
@@ -18,7 +19,7 @@ export default function Nav() {
   return (
     <header className="topbar">
       <Link href="/" className="brand">
-        <span aria-hidden>🏆</span> Crew <small>by HS Finest</small>
+        <HsfMark /> <span>Crew <small>by HS Finest</small></span>
       </Link>
       <nav>
         {LINKS.map((l) => (

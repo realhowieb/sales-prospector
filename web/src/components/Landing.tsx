@@ -1,4 +1,5 @@
 import Link from "next/link";
+import HsfMark from "./HsfMark";
 import { FREE_LIMITS, PRICES } from "@/lib/planData";
 import { TRADE_COPY, type TradeCopy } from "@/lib/tradeCopy";
 
@@ -14,7 +15,7 @@ export default function Landing({ trade }: { trade?: TradeCopy }) {
   return (
     <div className="landing">
       <header className="lp-top">
-        <Link href="/welcome/" className="brand"><span aria-hidden>🚪</span> FirstKnock</Link>
+        <Link href="/welcome/" className="brand"><HsfMark /> FirstKnock</Link>
         <nav>
           <a href="#pricing">Pricing</a>
           <Link href="/login/">Sign in</Link>

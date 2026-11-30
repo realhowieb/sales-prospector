@@ -6,6 +6,7 @@ import { accountsLogoutUrl, ssoEnabled, supabase } from "@/lib/supabase";
 import { usePlan } from "@/lib/plan";
 import { saveTrade, TRADES, useTrade } from "@/lib/trades";
 import { useSession } from "./AuthGate";
+import HsfMark from "./HsfMark";
 
 const LINKS = [
   { href: "/today/", label: "Today" },
@@ -28,7 +29,7 @@ export default function Nav() {
   return (
     <header className="topbar">
       <Link href="/" className="brand">
-        <span aria-hidden>🚪</span> FirstKnock <small>by HS Finest</small>
+        <HsfMark /> <span>FirstKnock <small>by HS Finest</small></span>
       </Link>
       <nav>
         {LINKS.map((l) => (
