@@ -1,7 +1,7 @@
 {
   "name": "Booked by HS Finest",
   "short_name": "Booked",
-  "description": "A booking link for \"come back later\": people pick a time, get a reminder, and it lands on your day.",
+  "description": "Pick a time that works for you.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -23,16 +23,6 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
-    }
-  ],
-  "shortcuts": [
-    {
-      "name": "My bookings",
-      "url": "/"
-    },
-    {
-      "name": "Your hours",
-      "url": "/settings/"
     }
   ]
 }

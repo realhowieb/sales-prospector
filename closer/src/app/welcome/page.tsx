@@ -32,7 +32,7 @@ export default function Welcome() {
       <section className="lp-grid">
         {FEATURES.map((f) => <div key={f.h} className="panel"><h3>{f.h}</h3><p>{f.p}</p></div>)}
       </section>
-      <footer className="lp-foot muted">One HS Finest account signs you in to Closer, FirstKnock, Payday, Crew, Miles, Referrals and Booked.</footer>
+      <footer className="lp-foot muted">One HS Finest account signs you in to Closer, FirstKnock, Payday, Crew and Miles.</footer>
     </div>
   );
 }

@@ -125,30 +125,27 @@ Setup:
 Setup: run [`migrations/033_miles.sql`](migrations/033_miles.sql); add `https://miles.hsfinest.com` to the API's
 `WEB_ORIGINS`; the static site needs the same env vars as Payday (see `miles/.env.example`).
 
-## Referrals (referrals.hsfinest.com): customers send friends
+## Referrals and Bookings (inside FirstKnock)
 
-*Referrals by HS Finest*: after a sale the rep makes a referral link for the customer (from Referrals, or "Ask for
-referrals" on a Payday sale or a Won FirstKnock lead) and texts or emails it. A friend opens
-`referrals.hsfinest.com/r/?c=CODE` (no sign-in), sees "<customer's first name> recommends <rep> at <company>", and
-leaves their details; they become a lead in the rep's FirstKnock pipeline (`ref-<id>`, due today). A reward the rep
-promised shows as owed once that lead is Won, until it's marked paid. Free: 3 links on at a time; Sales Pro:
-unlimited. API: `api/referrals.py` (public routes rate-limited per address and per link, with a honeypot field).
-Setup: run [`migrations/034_referrals.sql`](migrations/034_referrals.sql); add `https://referrals.hsfinest.com` to
-`WEB_ORIGINS`; Render static site `cd referrals && npm ci && npm run build`, publish `referrals/out`.
+FirstKnock's **My Pipeline** has three tabs: **Leads**, **Bookings** and **Referrals**. Leads that came from them are
+tagged (🤝 Referral, 📅 Booked, ✍️ Quote from Closer) and the pipeline can be filtered by where leads came from.
 
-## Booked (booked.hsfinest.com): "come back later" becomes a booked time
+**Referrals** (`/referrals/`): after a sale the rep makes a referral link for the customer (or taps "Ask for
+referrals" on a Won lead or a Payday sale) and texts or emails it. A friend opens `firstknock.hsfinest.com/r/?c=CODE`
+(no sign-in), sees "<customer's first name> recommends <rep> at <company>", and leaves their details; they become a
+lead (`ref-<id>`, due today). A reward the rep promised shows as owed once that lead is Won, until it's marked paid.
+Free: 3 links on at a time; Sales Pro: unlimited. API: `api/referrals.py`; tables from
+[`migrations/034_referrals.sql`](migrations/034_referrals.sql). `referrals.hsfinest.com` is now only redirect pages
+(`referrals/build.mjs`, no framework): `/r/?c=CODE` links customers already shared land on the same page in FirstKnock.
 
-*Booked by HS Finest*: the rep sets their hours (days and times, visit length, gap between visits, notice needed,
-how far ahead, time zone) and gets a booking link to text when someone says "not a good time". The homeowner opens
-`booked.hsfinest.com/b/?c=CODE` (no sign-in), picks a day and a time (shown in their own time zone) and leaves
-their name, email and address (or phone for phone calls). Both sides get a confirmation email (with an add-to-Google-
-Calendar link and a one-tap cancel link for the homeowner); the daily job sends a reminder the day before. Each
-booking becomes a FirstKnock pipeline lead (`book-<id>`, follow-up on the booking day), and cancelling clears that
-follow-up. A database index stops two bookings taking the same time. Free: 10 bookings a month; Sales Pro:
-unlimited. API: `api/booked.py` (public routes rate-limited per address, with a honeypot field). Reminders are
-email only for now. Setup: run [`migrations/035_booked.sql`](migrations/035_booked.sql); add
-`https://booked.hsfinest.com` to `WEB_ORIGINS`; Render static site `cd booked && npm ci && npm run build`,
-publish `booked/out`.
+**Bookings** (`/bookings/`, hours at `/bookings/hours/`): the rep sets their hours (days and times, visit length, gap,
+notice, how far ahead, time zone) and texts their booking link when someone says "not a good time". Customers book
+on `booked.hsfinest.com/b/?c=CODE` (no sign-in; times in their own time zone) and cancel from
+`booked.hsfinest.com/b/cancel/`: that site now has only those pages, and anything else forwards to FirstKnock. Both
+sides get a confirmation email, the daily job sends a reminder the day before (email only for now), and each booking
+is a pipeline lead (`book-<id>`) on that day; cancelling clears the follow-up. A database index stops two bookings
+taking the same time. Free: 10 bookings a month; Sales Pro: unlimited. API: `api/booked.py`; tables from
+[`migrations/035_booked.sql`](migrations/035_booked.sql).
 
 ## Closer (closer.hsfinest.com): quote, sign on screen, record the deposit
 
@@ -168,7 +165,7 @@ routes rate-limited per address). Setup: run [`migrations/036_closer.sql`](migra
 ## Checks
 
 - `pytest` runs the API and core logic tests.
-- [`e2e/`](e2e/) clicks through the main flows of the FirstKnock, Payday, Crew, Miles, Referrals, Booked and Closer websites in a real browser
+- [`e2e/`](e2e/) clicks through the main flows of the FirstKnock, Payday, Crew, Miles and Closer websites (plus Booked's public pages) in a real browser
   (Playwright), against a fake API: adding Discover leads to the pipeline, phone layout, a saved route
   check-off, logging a Payday sale and the free limit, and joining a Crew team. Build the sites with
   `NEXT_PUBLIC_SUPABASE_URL=https://e2e.supabase.co` (and `NEXT_PUBLIC_ACCOUNTS_URL` for the others),

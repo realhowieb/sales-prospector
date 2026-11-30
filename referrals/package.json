@@ -1,28 +1,8 @@
 {
-  "name": "referrals-web",
-  "version": "1.0.0",
+  "name": "referrals-redirect",
   "private": true,
-  "description": "Referrals by HS Finest: customers send friends to the rep (static Next.js export over the FirstKnock API).",
-  "engines": {
-    "node": ">=22.0.0"
-  },
+  "description": "referrals.hsfinest.com forwards to FirstKnock (referral links live there now).",
   "scripts": {
-    "dev": "next dev -p 3005",
-    "build": "next build",
-    "start": "npx serve out",
-    "typecheck": "tsc --noEmit"
-  },
-  "dependencies": {
-    "@supabase/ssr": "0.12.7",
-    "@supabase/supabase-js": "2.119.2",
-    "next": "15.5.29",
-    "react": "19.1.10",
-    "react-dom": "19.1.10"
-  },
-  "devDependencies": {
-    "@types/node": "22.15.3",
-    "@types/react": "19.1.2",
-    "@types/react-dom": "19.1.2",
-    "typescript": "5.8.3"
+    "build": "node build.mjs"
   }
 }

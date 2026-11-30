@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import PipelineTabs from "@/components/PipelineTabs";
 import { api, downloadCsv, parseCsv, toCsv, type Options, type PipelineEntry } from "@/lib/api";
 import { PAYDAY_URL } from "@/lib/planData";
 import { addressFromNote, buildIcs, downloadFile, localDate, visitFields, VISITS } from "@/lib/field";
@@ -13,6 +14,9 @@ const EXPORT_COLS = ["name", "category", "stage", "next_follow_up", "last_contac
 
 /** Where a saved lead came from, by its id. */
 function sourceOf(id: string): string {
+  if (id.startsWith("ref-")) return "🤝 Referral";
+  if (id.startsWith("book-")) return "📅 Booked";
+  if (id.startsWith("quote-")) return "✍️ Quote";
   if (id.startsWith("permit-")) return "🏗️ Build-outs";
   if (id.startsWith("abc-")) return "🍷 Liquor licenses";
   if (id.startsWith("news-")) return "📰 News";
@@ -29,6 +33,7 @@ export default function Pipeline() {
   const [entries, setEntries] = useState<PipelineEntry[] | null>(null);
   const [stages, setStages] = useState<string[]>(["New lead", "Contacted", "Qualified", "Won", "Passed"]);
   const [filter, setFilter] = useState("All");
+  const [source, setSource] = useState("All");   // where leads came from: Referral, Booked, Discover…
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [saving, setSaving] = useState<string>("");
@@ -37,6 +42,9 @@ export default function Pipeline() {
   const today = localDate();
 
   useEffect(() => {
+    const src = new URLSearchParams(location.search).get("source");   // e.g. /pipeline/?source=referral from the Referrals tab
+    if (src === "referral") setSource("🤝 Referral");
+    else if (src === "booked") setSource("📅 Booked");
     api<Options>("/v1/options").then((o) => setStages(o.stages)).catch(() => {});
     api<{ entries: PipelineEntry[] }>("/v1/pipeline")
       .then((r) => setEntries(r.entries))
@@ -46,16 +54,18 @@ export default function Pipeline() {
   const isDue = (e: PipelineEntry) => Boolean(e.next_follow_up && e.next_follow_up <= today);
   const due = (entries ?? []).filter(isDue);
   const overdue = due.filter((e) => e.next_follow_up! < today);
+  const sources = [...new Set([...(entries ?? []).map((e) => sourceOf(e.prospect_id)), ...(source !== "All" ? [source] : [])])].sort();
 
   const shown = useMemo(() => {
     const order = new Map(stages.map((s, i) => [s, i]));
     return (entries ?? [])
       .filter((e) => filter === "All" || (filter === CALL_LIST ? isDue(e) : e.stage === filter))
+      .filter((e) => source === "All" || sourceOf(e.prospect_id) === source)
       .sort((a, b) =>
         (a.next_follow_up || "9999").localeCompare(b.next_follow_up || "9999")
         || (order.get(a.stage) ?? 99) - (order.get(b.stage) ?? 99));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entries, filter, stages, today]);
+  }, [entries, filter, source, stages, today]);
 
   async function save(entry: PipelineEntry, extra: Partial<PipelineEntry> = {}, knock?: ReturnType<typeof visitFields>): Promise<boolean> {
     const next = { ...entry, ...extra };
@@ -170,8 +180,9 @@ export default function Pipeline() {
 
   return (
     <div className="page">
+      <PipelineTabs />
       <h1>My Pipeline</h1>
-      <p className="lede">Leads you&apos;ve saved, soonest follow-up first. Saved to your account, so they&apos;re here on any device.</p>
+      <p className="lede">Leads you&apos;ve saved, soonest follow-up first, plus friends your customers referred and callbacks people booked. Saved to your account, so they&apos;re here on any device.</p>
       {error && <div className="notice error">{error}</div>}
       {info && <div className="notice info">{info}</div>}
       {!entries && !error && <p className="muted">Loading…</p>}
@@ -219,6 +230,15 @@ export default function Pipeline() {
                 {stages.map((s) => <option key={s}>{s}</option>)}
               </select>
             </label>
+            {sources.length > 1 && (
+              <label>
+                From
+                <select value={source} onChange={(e) => setSource(e.target.value)}>
+                  <option>All</option>
+                  {sources.map((s) => <option key={s}>{s}</option>)}
+                </select>
+              </label>
+            )}
             <span style={{ flex: 1 }} />
             <input ref={fileRef} type="file" accept=".csv,text/csv" hidden
               onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) importCsv(f); }} />
@@ -232,7 +252,7 @@ export default function Pipeline() {
             </button>
           </div>
           {!entries.length && <div className="notice info">No saved leads yet. Tick leads on Trigger Leads or Discover and click “Add to pipeline”, or import a CSV.</div>}
-          {entries.length > 0 && !shown.length && <div className="notice info">Nothing here. {filter === CALL_LIST ? "No follow-ups are due." : ""}</div>}
+          {entries.length > 0 && !shown.length && <div className="notice info">Nothing here. {filter === CALL_LIST ? "No follow-ups are due." : ""} {(filter !== "All" || source !== "All") && <button className="small ghost" onClick={() => { setFilter("All"); setSource("All"); }}>Show all</button>}</div>}
           <div className="pipeline-grid">
             {shown.map((e) => {
               const late = Boolean(e.next_follow_up && e.next_follow_up < today);
@@ -241,6 +261,7 @@ export default function Pipeline() {
                   <header>
                     <b>{e.name || e.prospect_id}</b>
                     <span className="tag">{e.category}</span>
+                    {["🤝 Referral", "📅 Booked", "✍️ Quote"].includes(sourceOf(e.prospect_id)) && <span className="tag src">{sourceOf(e.prospect_id)}</span>}
                     <span style={{ flex: 1 }} />
                     {isDue(e) && <span className={`tag ${late ? "overdue" : "today"}`}>{late ? "Overdue" : "Call today"}</span>}
                   </header>
@@ -312,7 +333,7 @@ export default function Pipeline() {
                       </a>
                     )}
                     {e.stage === "Won" && (
-                      <a className="button ghost" href={`https://referrals.hsfinest.com/?customer=${encodeURIComponent(e.name || "")}&contact=${encodeURIComponent(e.phone || "")}`}
+                      <a className="button ghost" href={`/referrals/?customer=${encodeURIComponent(e.name || "")}&contact=${encodeURIComponent(e.phone || "")}`}
                         title="Send this customer a referral link (Referrals by HS Finest)">🤝 Ask for referrals</a>
                     )}
                     <span style={{ flex: 1 }} />

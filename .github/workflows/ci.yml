@@ -117,8 +117,7 @@ jobs:
           cache: npm
           cache-dependency-path: referrals/package-lock.json
       - run: npm ci
-      - run: npx tsc --noEmit
-      - run: npm run build
+      - run: npm run build   # redirect pages to FirstKnock
 
   booked:
     runs-on: ubuntu-latest
@@ -153,7 +152,7 @@ jobs:
       - run: npm run build
 
   e2e:
-    # Clicks through the main flows of the FirstKnock, Payday, Crew, Miles, Referrals, Booked and Closer websites in a real browser, against a fake API.
+    # Clicks through the main flows of the FirstKnock, Payday, Crew, Miles, Booked and Closer websites (Referrals and Bookings are part of FirstKnock) in a real browser, against a fake API.
     runs-on: ubuntu-latest
     env:
       NEXT_PUBLIC_SUPABASE_URL: https://e2e.supabase.co
