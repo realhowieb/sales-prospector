@@ -40,6 +40,7 @@ const SEEN_KEY = "fk.today.seen";
 const SEEN_CAP = 3000;
 const NEAR_KEY = "fk.today.near";
 const NEAR = "near";
+const NEAR_FRESH_MS = 60 * 60 * 1000;   // re-check where the rep is after an hour
 const FILTER_KEY = "fk.today.filters";
 const PAGE = 30;
 type Filters = { q: string; sources: Source[]; cities: string[]; category: string; days: number; fit: number };
@@ -96,7 +97,7 @@ export default function Today() {
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
   const [points, setPoints] = useState<MapPoint[] | null>(null);
-  const [near, setNear] = useState<{ cities: string[]; lat: number; lon: number } | null>(null);
+  const [near, setNear] = useState<{ cities: string[]; lat: number; lon: number; at?: number } | null>(null);
   const [dist, setDist] = useState<Record<string, number>>({});
   const [byDistance, setByDistance] = useState(false);
   const [spotHits, setSpotHits] = useState(0);
@@ -114,7 +115,11 @@ export default function Today() {
       const t = localStorage.getItem(TERRITORY_KEY);
       const n = JSON.parse(localStorage.getItem(NEAR_KEY) || "null");
       if (n && Array.isArray(n.cities)) setNear(n);
-      if (t === NEAR && n) setTerritory(NEAR);
+      if (t === NEAR && n) {
+        setTerritory(NEAR);
+        // Out in the field the rep moves: an hour-old location gets refreshed (the old cities show meanwhile).
+        if (!n.at || Date.now() - n.at > NEAR_FRESH_MS) void findNearMe(true);
+      }
       else if (t && (t === "custom" || t in TERRITORIES)) setTerritory(t);
       // A brand-new rep: ask what they sell and where they knock, once, before loading the feed.
       else if (!session?.user.user_metadata?.onboarded) setFirstRun(true);
@@ -139,6 +144,7 @@ export default function Today() {
   const cities = territory === NEAR ? (near?.cities.join(", ") ?? "") : territory === "custom" ? custom : territory;
 
   useEffect(() => {
+    if (ready && territory === NEAR && !cities.trim()) setItems({ permits: null, licenses: null, news: null, map: null });  // finding where you are
     if (!ready || firstRun || !cities.trim()) return;
     const me = ++run.current;
     setItems({ permits: null, licenses: null, news: null, map: null });
@@ -169,7 +175,7 @@ export default function Today() {
           if (me === run.current && --left === 0) writeSeen([...(seen.current?.keys ?? []), ...got.map((i) => i.key)]);
         });
     }
-  }, [ready, firstRun, cities, trade.id]);
+  }, [ready, firstRun, cities, trade.id, territory]);
 
   const all = useMemo(() => SOURCES.flatMap((s) => items[s.id] ?? []), [items]);
   const firstLook = !seen.current?.at;
@@ -234,18 +240,24 @@ export default function Today() {
   const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   function pickTerritory(t: string) {
-    if (t === NEAR) return void findNearMe();
+    if (t === NEAR) {
+      // Switch right away: the old territory's leads shouldn't keep loading while we find where the rep is.
+      setTerritory(NEAR);
+      try { localStorage.setItem(TERRITORY_KEY, NEAR); } catch {}
+      if (near?.at && Date.now() - near.at < NEAR_FRESH_MS) return;
+      return void findNearMe();
+    }
     setTerritory(t);
     try { localStorage.setItem(TERRITORY_KEY, t); } catch {}
   }
 
   /** Use the cities around where the rep is standing as the territory. */
-  async function findNearMe() {
-    setMsg({ kind: "info", text: "Finding the cities around you…" });
+  async function findNearMe(quiet = false) {
+    if (!quiet) setMsg({ kind: "info", text: "Finding where you are…" });
     try {
       const at = await whereAmI();
       const r = await api<{ cities: { city: string; miles: number }[] }>("/v1/near", { query: { lat: at.lat, lon: at.lon } });
-      const n = { cities: r.cities.map((c) => c.city), ...at };
+      const n = { cities: r.cities.map((c) => c.city), ...at, at: Date.now() };
       setNear(n);
       setTerritory(NEAR);
       setMsg(null);
@@ -254,7 +266,7 @@ export default function Today() {
         localStorage.setItem(TERRITORY_KEY, NEAR);
       } catch {}
     } catch (e) {
-      setMsg({ kind: "error", text: (e as Error).message });
+      if (!quiet) setMsg({ kind: "error", text: (e as Error).message });
     }
   }
 
@@ -351,7 +363,7 @@ export default function Today() {
           {TERRITORY_NAMES.map((t) => <option key={t}>{t}</option>)}
           {custom && <option value="custom">My cities: {custom}</option>}
         </select>
-        {territory === NEAR && <button className="ghost small" onClick={findNearMe} title="Use where you are now">↻ Update location</button>}
+        {territory === NEAR && <button className="ghost small" onClick={() => findNearMe()} title="Use where you are now">↻ Update location</button>}
         <span className="spacer" />
         {loading.length > 0 ? (
           <span className="muted">Loading {loading.map((s) => s.label.toLowerCase()).join(", ")}…</span>
