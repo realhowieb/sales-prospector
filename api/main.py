@@ -13,7 +13,8 @@ GET  /v1/leads/permits                commercial build-out / move-in permits (Pa
 GET  /v1/today?source=…&cities=…       the Today feed: leads sorted into Opening / Moving / Building out, with stage
 GET  /v1/near?lat&lon                  the cities around the rep (for "Near me")
 GET/POST /v1/spots · PUT/DELETE /v1/spots/{id} · POST /v1/spots/check · POST /v1/spots/read-sign   vacant spots
-Miles (miles.hsfinest.com): GET/POST /v1/miles/trips · PUT/DELETE /v1/miles/trips/{id} · same for /v1/miles/expenses
+Miles (miles.hsfinest.com): GET/POST /v1/miles/trips · PUT/DELETE /v1/miles/trips/{id} · same for /v1/miles/expenses and /v1/miles/tolls
+  POST /v1/miles-read-toll (a photo of a toll notice or ticket)
   GET /v1/miles-summary?year · GET/PUT /v1/miles-settings · GET /v1/miles-route-suggestions · POST /v1/miles-read-receipt
 Referrals (FirstKnock → My Pipeline → Referrals; friends use /r/): GET/POST /v1/referrers · PUT /v1/referrers/{id} · GET /v1/referrals
   PUT /v1/referrals/{id}/reward · GET/PUT /v1/referral-profile
@@ -73,6 +74,7 @@ from api import today as today_mod
 from api import near as near_mod
 from api import spots as spots_mod
 from api import miles as miles_mod
+from api import tolls as tolls_mod
 from api import referrals as ref_mod
 from api import booked as booked_mod
 from api import closer as closer_mod
@@ -556,9 +558,69 @@ MILES_TABLES = {"trips": ("miles_trips", miles_mod.clean_trip, MilesTrip), "expe
 
 
 def _miles_limit(settings: Settings, user: User) -> None:
-    if not user.pro and miles_mod.count_since(settings, user, date.today().replace(day=1)) >= miles_mod.FREE_ENTRIES_PER_MONTH:
-        raise HTTPException(402, f"Free accounts can log {miles_mod.FREE_ENTRIES_PER_MONTH} trips and expenses a month. "
+    since = date.today().replace(day=1)
+    if not user.pro and miles_mod.count_since(settings, user, since) + tolls_mod.count_since(settings, user, since) >= miles_mod.FREE_ENTRIES_PER_MONTH:
+        raise HTTPException(402, f"Free accounts can log {miles_mod.FREE_ENTRIES_PER_MONTH} trips, expenses and tolls a month. "
                                  f"Upgrade to {billing.PLAN_NAME} for unlimited.")
+
+
+class TollIn(BaseModel):
+    kind: Literal["toll", "parking", "violation", "ticket"] = "toll"
+    occurred_on: date | None = None
+    agency: str | None = Field(None, max_length=120)
+    plate: str | None = Field(None, max_length=20)
+    notice_no: str | None = Field(None, max_length=60)
+    amount: float = Field(..., gt=0, le=100_000)
+    penalty: float = Field(0, ge=0, le=100_000)
+    due_on: date | None = None
+    status: Literal["unpaid", "paid", "disputed", "dismissed"] = "unpaid"
+    paid_on: date | None = None
+    business: bool = True
+    note: str | None = Field(None, max_length=300)
+
+
+# Tolls are declared before the /v1/miles/{kind} routes so "tolls" isn't taken for a kind.
+@app.get("/v1/miles/tolls")
+def miles_tolls(today: date | None = None, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    rows = tolls_mod.list_tolls(settings, user)
+    return {"tolls": rows, "overview": tolls_mod.overview(rows, local_today(today)), "kinds": tolls_mod.KINDS}
+
+
+@app.post("/v1/miles/tolls")
+def miles_add_toll(body: TollIn, today: date | None = None, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    _miles_limit(settings, user)
+    return tolls_mod.create_toll(settings, user, tolls_mod.clean_toll(body.model_dump(mode="json"), local_today(today)))
+
+
+@app.put("/v1/miles/tolls/{toll_id}")
+def miles_edit_toll(toll_id: int, body: TollIn, today: date | None = None, user: User = Depends(current_user),
+                    settings: Settings = Depends(get_settings)) -> dict:
+    return tolls_mod.update_toll(settings, user, toll_id, tolls_mod.clean_toll(body.model_dump(mode="json"), local_today(today)))
+
+
+@app.delete("/v1/miles/tolls/{toll_id}")
+def miles_delete_toll(toll_id: int, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    tolls_mod.delete_toll(settings, user, toll_id)
+    return {"ok": True}
+
+
+@app.post("/v1/miles-read-toll")
+def miles_read_toll(body: SignPhoto, user: User = Depends(current_user)) -> dict:
+    """Read a toll bill, violation notice, parking receipt or ticket from a photo. The photo isn't kept."""
+    billing.require_pro(user.pro, "Reading notices")
+    if not spots_mod.ai_available():
+        raise HTTPException(503, "Reading notices isn't turned on for this server. Type the details instead.")
+    limits.limit(f"receipt:{user.id}", 60, 3600, "That's a lot of photos for one hour. Type the details, or try again later.")
+    try:
+        image = base64.b64decode(body.image.split(",", 1)[-1], validate=True)
+    except ValueError as exc:
+        raise HTTPException(422, "That photo didn't come through. Try again.") from exc
+    if len(image) > 5_000_000:
+        raise HTTPException(422, "That photo is too big. Try again (the app shrinks it first).")
+    out = tolls_mod.read_notice(image, body.media_type)
+    if not out:
+        raise HTTPException(422, "Couldn't read a toll notice or ticket in that photo. Try a closer, flatter shot, or type the details.")
+    return out
 
 
 @app.get("/v1/miles/{kind}")
@@ -601,8 +663,12 @@ def miles_summary(year: int | None = Query(None, ge=2000, le=2100), today: date 
                   user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
     day = local_today(today)
     y = year or day.year
+    try:
+        tolls = tolls_mod.list_tolls(settings, user)
+    except Exception:  # noqa: BLE001 — tolls not set up yet (migrations/037) or unreachable: the summary still works
+        tolls = []
     return miles_mod.summary(miles_mod.list_rows(settings, user, "miles_trips", y), miles_mod.list_rows(settings, user, "miles_expenses", y),
-                             y, miles_mod.get_rate(settings, user), day)
+                             y, miles_mod.get_rate(settings, user), day, tolls)
 
 
 @app.get("/v1/miles-settings")
@@ -1253,6 +1319,10 @@ def digest_run(x_digest_secret: str = Header(default=""), dry_run: bool = False,
         report["booked"] = booked_mod.send_reminders(settings, dry_run=dry_run)
     except Exception as exc:  # noqa: BLE001
         report["booked"] = {"failed": 1, "errors": [getattr(exc, "detail", type(exc).__name__)]}
+    try:
+        report["tolls"] = tolls_mod.send_reminders(settings, dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001
+        report["tolls"] = {"failed": 1, "errors": [getattr(exc, "detail", type(exc).__name__)]}
     try:
         report["spots"] = spots_mod.run_alerts(settings, SPOT_LOADERS, local_today(None), dry_run=dry_run)
     except Exception as exc:  # noqa: BLE001

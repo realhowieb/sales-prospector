@@ -13,6 +13,7 @@ const LINKS = [
   { href: "/", label: "This year" },
   { href: "/trips/", label: "Trips" },
   { href: "/expenses/", label: "Expenses" },
+  { href: "/tolls/", label: "Tolls" },
   { href: "/settings/", label: "Rate" },
 ];
 

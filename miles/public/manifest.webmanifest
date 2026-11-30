@@ -37,6 +37,10 @@
     {
       "name": "Trips",
       "url": "/trips/"
+    },
+    {
+      "name": "Tolls",
+      "url": "/tolls/"
     }
   ]
 }

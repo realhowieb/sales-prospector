@@ -59,9 +59,15 @@ export type Expense = { id: number; spent_on: string; amount: number; category: 
 export type ExpenseInput = Omit<Expense, "id">;
 export type Summary = {
   year: number; rate: number; miles: number; mileage_deduction: number; expenses: number; total_deduction: number; trips: number;
-  this_week_miles: number; by_category: { category: string; label: string; amount: number }[];
+  this_week_miles: number; tolls?: { deductible: number; fines: number }; by_category: { category: string; label: string; amount: number }[];
   months: { month: string; label: string; miles: number; spent: number }[];
 };
+export type Toll = { id: number; kind: "toll" | "parking" | "violation" | "ticket"; occurred_on: string; agency: string | null; plate: string | null;
+  notice_no: string | null; amount: number; penalty: number; due_on: string | null; status: "unpaid" | "paid" | "disputed" | "dismissed";
+  paid_on: string | null; business: boolean; note: string | null };
+export type TollInput = Omit<Toll, "id">;
+export type TollOverview = { unpaid: number; unpaid_count: number; due_soon: number; overdue: number; deductible: number; fines: number; paid: number };
+export const TOLL_KINDS: Record<Toll["kind"], string> = { toll: "Toll", parking: "Parking", violation: "Toll violation notice", ticket: "Parking ticket" };
 export type Suggestion = { source_ref: string; trip_date: string; miles: number; stops: number; purpose: string; from_label: string; to_label: string };
 
 export const CATEGORIES: Record<string, string> = {

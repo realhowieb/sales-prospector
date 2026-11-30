@@ -57,3 +57,37 @@ test("Miles: a trip needs a business purpose, and the free limit points to the p
   await expect(page.getByText(/Free accounts can log 30/).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "📷 Read a receipt" })).toBeDisabled();  // receipt reading is Pro
 });
+
+test("Miles Tolls: add a violation notice, see it due soon, mark it paid", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  const soon = new Date(); soon.setDate(soon.getDate() + 2);
+  const due = soon.toLocaleDateString("en-CA");
+  let tolls: Record<string, unknown>[] = [];
+  const overview = () => {
+    const unpaid = tolls.filter((t) => t.status === "unpaid");
+    return { unpaid: unpaid.reduce((n, t) => n + Number(t.amount), 0), unpaid_count: unpaid.length, due_soon: unpaid.length, overdue: 0,
+      deductible: tolls.filter((t) => t.status === "paid").reduce((n, t) => n + Number(t.amount) - Number(t.penalty), 0), fines: 0, paid: 0 };
+  };
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal", limits: {} }),
+    "GET /v1/miles/tolls": () => ({ tolls, overview: overview() }),
+    "POST /v1/miles/tolls": (c) => { tolls.push({ id: 1, ...(c.body as object) }); return tolls[0]; },
+    "PUT /v1/miles/tolls/1": (c) => { tolls = [{ id: 1, ...(c.body as object) }]; return tolls[0]; },
+  });
+  await page.goto(`${MILES}/tolls/`);
+  await expect(page.getByRole("heading", { name: "Nothing owed" })).toBeVisible();
+  await page.getByRole("button", { name: "+ Add a toll or ticket" }).click();
+  await page.getByLabel("What").selectOption("violation");
+  await page.getByLabel("Amount owed ($)").fill("32.50");
+  await page.getByLabel(/Penalty or late fee/).fill("25");
+  await page.getByLabel("Pay by").fill(due);
+  await page.getByLabel("Agency or city").fill("FasTrak");
+  await page.getByLabel("Notice or citation #").fill("T-123");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Due in 2 days")).toBeVisible();
+  expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ kind: "violation", amount: 32.5, penalty: 25, due_on: due, agency: "FasTrak", business: true });
+  await expect(page.getByText("includes $25.00 penalty")).toBeVisible();
+  await page.getByRole("button", { name: "Mark paid" }).click();
+  await expect(page.getByText("All paid up.")).toBeVisible();
+  await expect(page.locator(".stat.good b")).toHaveText("$7.50");          // the toll counts toward the write-off; the penalty doesn't
+});

@@ -125,6 +125,16 @@ Setup:
 Setup: run [`migrations/033_miles.sql`](migrations/033_miles.sql); add `https://miles.hsfinest.com` to the API's
 `WEB_ORIGINS`; the static site needs the same env vars as Payday (see `miles/.env.example`).
 
+### Tolls (inside Miles)
+
+Miles' **Tolls** tab (`/tolls/`) keeps toll bills, toll-violation notices, parking and parking tickets with their
+pay-by dates. "📷 Read a notice" (Sales Pro; needs `ANTHROPIC_API_KEY`) fills one in from a photo, which isn't kept.
+The daily email job reminds the rep 3 days before something is due and once more if it's overdue
+(`api/tolls.py`, `send_reminders`). Paid business tolls and parking count toward Miles' "Tolls & parking" write-off;
+fines and late fees are shown but not counted, since they aren't deductible. Tolls share Miles' free monthly limit.
+Setup: run [`migrations/037_miles_tolls.sql`](migrations/037_miles_tolls.sql). The TollGuard desktop app stays separate
+for drivers and fleets (and still connects through accounts.hsfinest.com/tollguard/).
+
 ## Referrals and Bookings (inside FirstKnock)
 
 FirstKnock's **My Pipeline** has three tabs: **Leads**, **Bookings** and **Referrals**. Leads that came from them are
