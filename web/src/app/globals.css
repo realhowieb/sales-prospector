@@ -374,7 +374,12 @@ table.mini th, table.mini td { padding: 4px 12px 4px 0; text-align: left; }
 .stage-steps { margin-bottom: 14px; }
 .tc-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.85rem; }
 .tc-detail { margin: 0; font-size: 0.82rem; overflow-wrap: anywhere; }
-.tc-opener { margin: 0; font-size: 0.85rem; padding: 6px 8px; border-radius: 6px; background: var(--accent-soft); }
+.tc-opener { margin: 0; font-size: 0.85rem; }
+.tc-opener summary { cursor: pointer; color: var(--accent); font-weight: 600; list-style: none; }
+.tc-opener summary::-webkit-details-marker { display: none; }
+.tc-opener summary::before { content: "▸ "; }
+.tc-opener[open] summary::before { content: "▾ "; }
+.tc-opener p { margin: 6px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--accent-soft); }
 .tc-actions { margin-top: 2px; }
 @media (prefers-color-scheme: dark) {
   .tag.g-opening { color: #ff9a85; }
@@ -411,3 +416,15 @@ button.big { font-size: 1.05rem; padding: 12px 18px; }
 .spot-matches li.fresh { background: var(--accent-soft); }
 .spot-alert { display: block; text-decoration: none; font-weight: 600; }
 @media (max-width: 720px) { .spot-list { grid-template-columns: 1fr; } button.big { width: 100%; } }
+
+.today-filterbar { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px; }
+.today-filterbar .search { flex: 1; min-width: 0; }
+.today-filterbar button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.today-filters { display: grid; gap: 10px; margin-bottom: 10px; }
+.tf-row { display: grid; grid-template-columns: 90px 1fr; gap: 8px; align-items: start; }
+.tf-label { font-size: 0.8rem; font-weight: 600; color: var(--muted); padding-top: 6px; }
+.today-filters .chip small { opacity: 0.7; margin-left: 2px; }
+.tf-selects { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.tf-selects label { display: grid; gap: 4px; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+.tf-count { font-size: 0.85rem; }
+@media (max-width: 720px) { .tf-row { grid-template-columns: 1fr; } .tf-label { padding-top: 0; } }

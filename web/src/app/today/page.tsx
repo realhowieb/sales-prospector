@@ -38,6 +38,12 @@ const SEEN_KEY = "fk.today.seen";
 const SEEN_CAP = 3000;
 const NEAR_KEY = "fk.today.near";
 const NEAR = "near";
+const FILTER_KEY = "fk.today.filters";
+const PAGE = 30;
+type Filters = { q: string; sources: Source[]; cities: string[]; category: string; days: number; fit: number };
+const NO_FILTERS: Filters = { q: "", sources: [], cities: [], category: "", days: 0, fit: 0 };
+const WHEN = [{ v: 0, label: "Any time" }, { v: 7, label: "Last 7 days" }, { v: 30, label: "Last 30 days" }, { v: 90, label: "Last 90 days" }];
+const FIT = [{ v: 0, label: "Any fit" }, { v: 50, label: "Good fit for me" }, { v: 70, label: "Best fit only" }];
 
 const money = (v: number | null) => (v ? `$${v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : `${Math.round(v / 1e3)}K`}` : "");
 const shortDate = (iso: string | null) => {
@@ -92,6 +98,9 @@ export default function Today() {
   const [dist, setDist] = useState<Record<string, number>>({});
   const [byDistance, setByDistance] = useState(false);
   const [spotHits, setSpotHits] = useState(0);
+  const [f, setF] = useState<Filters>(NO_FILTERS);
+  const [showFilters, setShowFilters] = useState(false);
+  const [limit, setLimit] = useState(PAGE);
   const seen = useRef<{ keys: Set<string>; at: string | null } | null>(null);
   const run = useRef(0);
 
@@ -106,6 +115,10 @@ export default function Today() {
       setCustom(localStorage.getItem(CUSTOM_KEY) ?? "");
     } catch {}
     seen.current = readSeen();
+    try {
+      const saved = JSON.parse(localStorage.getItem(FILTER_KEY) || "null");
+      if (saved) setF({ ...NO_FILTERS, ...saved, q: "" });
+    } catch {}
     setReady(true);
     api<{ entries: PipelineEntry[] }>("/v1/pipeline").then((r) => setSaved(new Set(r.entries.map((e) => e.prospect_id)))).catch(() => {});
     // Spots with something new this week: someone may be moving into a vacancy the rep logged.
@@ -156,13 +169,40 @@ export default function Today() {
   const firstLook = !seen.current?.at;
   const isNew = (i: FeedItem) => !firstLook && !seen.current?.keys.has(i.key);
   const loading = SOURCES.filter((s) => items[s.id] === null);
-  const counts = (g: Group) => all.filter((i) => i.group === g);
-  const shown = all
+  // Filters narrow everything (the group counts too); the group buttons and "Only new" then pick within them.
+  const since = f.days ? new Date(Date.now() - f.days * 86400000).toLocaleDateString("en-CA") : "";
+  const q = f.q.trim().toLowerCase();
+  const base = all.filter((i) =>
+    (!f.sources.length || f.sources.includes(i.source))
+    && (!f.cities.length || f.cities.includes(i.city))
+    && (!f.category || i.category === f.category)
+    && (!since || !i.date || i.date >= since)
+    && i.score >= f.fit
+    && (!q || `${i.name} ${i.address} ${i.detail} ${i.category} ${i.ask_for} ${i.contractor}`.toLowerCase().includes(q)));
+  const counts = (g: Group) => base.filter((i) => i.group === g);
+  const shown = base
     .filter((i) => (group === "all" || i.group === group) && (!onlyNew || isNew(i)))
     .sort((a, b) => byDistance
       ? (dist[a.id] ?? 999) - (dist[b.id] ?? 999)
       : Number(isNew(b)) - Number(isNew(a)) || (b.date ?? "").localeCompare(a.date ?? "") || b.score - a.score);
-  const newCount = all.filter(isNew).length;
+  const newCount = base.filter(isNew).length;
+  const visible = shown.slice(0, limit);
+  const tally = (key: (i: FeedItem) => string) => {
+    const m = new Map<string, number>();
+    for (const i of all) { const k = key(i); if (k) m.set(k, (m.get(k) ?? 0) + 1); }
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  };
+  const cityCounts = useMemo(() => tally((i) => i.city), [all]); // eslint-disable-line react-hooks/exhaustive-deps
+  const categoryCounts = useMemo(() => tally((i) => i.category).slice(0, 25), [all]); // eslint-disable-line react-hooks/exhaustive-deps
+  const active = (f.sources.length ? 1 : 0) + (f.cities.length ? 1 : 0) + (f.category ? 1 : 0) + (f.days ? 1 : 0) + (f.fit ? 1 : 0);
+
+  function setFilter(next: Partial<Filters>) {
+    const merged = { ...f, ...next };
+    setF(merged);
+    setLimit(PAGE);
+    try { localStorage.setItem(FILTER_KEY, JSON.stringify({ ...merged, q: "" })); } catch {}
+  }
+  const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   function pickTerritory(t: string) {
     if (t === NEAR) return void findNearMe();
@@ -292,7 +332,7 @@ export default function Today() {
 
       <div className="today-groups">
         <button className={`tg${group === "all" ? " on" : ""}`} onClick={() => setGroup("all")}>
-          <span>Everything</span><b>{all.length}</b><small>{newCount ? `${newCount} new` : " "}</small>
+          <span>Everything</span><b>{base.length}</b><small>{newCount ? `${newCount} new` : " "}</small>
         </button>
         {GROUPS.map((g) => {
           const list = counts(g.id);
@@ -305,7 +345,62 @@ export default function Today() {
         })}
       </div>
 
+      <div className="today-filterbar">
+        <input type="search" className="search" placeholder="Search name, street, type, owner…" value={f.q}
+          onChange={(e) => { setF({ ...f, q: e.target.value }); setLimit(PAGE); }} aria-label="Search leads" />
+        <button className={`ghost small${showFilters ? " on" : ""}`} onClick={() => setShowFilters(!showFilters)} aria-expanded={showFilters}>
+          ⚙️ Filters{active ? ` (${active})` : ""}
+        </button>
+        {active > 0 && <button className="ghost small" onClick={() => setFilter({ ...NO_FILTERS, q: f.q })}>Clear</button>}
+      </div>
+      {showFilters && (
+        <div className="panel today-filters">
+          <div className="tf-row">
+            <span className="tf-label">Sources</span>
+            <div className="chips">
+              {SOURCES.map((s) => (
+                <button key={s.id} className={`chip ${f.sources.includes(s.id) ? "on" : ""}`} onClick={() => setFilter({ sources: toggle(f.sources, s.id) })}>
+                  {s.label} <small>{(items[s.id] ?? []).length}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+          {cityCounts.length > 1 && (
+            <div className="tf-row">
+              <span className="tf-label">Cities</span>
+              <div className="chips">
+                {cityCounts.map(([c, n]) => (
+                  <button key={c} className={`chip ${f.cities.includes(c) ? "on" : ""}`} onClick={() => setFilter({ cities: toggle(f.cities, c) })}>
+                    {c} <small>{n}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="tf-row tf-selects">
+            <label>Type of business
+              <select value={f.category} onChange={(e) => setFilter({ category: e.target.value })}>
+                <option value="">All types</option>
+                {categoryCounts.map(([c, n]) => <option key={c} value={c}>{c} ({n})</option>)}
+              </select>
+            </label>
+            <label>When
+              <select value={f.days} onChange={(e) => setFilter({ days: Number(e.target.value) })}>
+                {WHEN.map((w) => <option key={w.v} value={w.v}>{w.label}</option>)}
+              </select>
+            </label>
+            <label>Fit for {trade.label}
+              <select value={f.fit} onChange={(e) => setFilter({ fit: Number(e.target.value) })}>
+                {FIT.map((w) => <option key={w.v} value={w.v}>{w.label}</option>)}
+              </select>
+            </label>
+          </div>
+          <p className="muted" style={{ margin: 0, fontSize: "0.8rem" }}>Filters are remembered on this device.</p>
+        </div>
+      )}
+
       <div className="row today-actions">
+        <span className="muted tf-count">{shown.length === all.length ? `${shown.length} leads` : `${shown.length} of ${all.length} leads`}</span>
         {!firstLook && <label className="check-label"><input type="checkbox" checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> Only new</label>}
         <span className="spacer" />
         {byDistance ? (
@@ -344,7 +439,7 @@ export default function Today() {
         <div className="notice info">Nothing opening, moving or building out in these cities right now. Try another territory.</div>
       ) : (
         <div className="today-list">
-          {shown.map((i) => (
+          {visible.map((i) => (
             <article key={i.id} className={`today-card ${i.group}`}>
               <header>
                 {knockable(i) && (
@@ -377,7 +472,12 @@ export default function Today() {
                 </div>
               )}
               {i.detail && i.source !== "news" && <p className="tc-detail muted">{i.detail}</p>}
-              {i.opener && <p className="tc-opener"><b>At the door:</b> “{i.opener}”</p>}
+              {i.opener && (
+                <details className="tc-opener">
+                  <summary>What to say at the door</summary>
+                  <p>“{i.opener}”</p>
+                </details>
+              )}
 
               <div className="row tc-actions">
                 {saved.has(i.id) ? (
@@ -390,6 +490,15 @@ export default function Today() {
             </article>
           ))}
         </div>
+      )}
+
+      {shown.length > limit && (
+        <div className="row" style={{ justifyContent: "center", margin: "14px 0" }}>
+          <button className="ghost" onClick={() => setLimit(limit + PAGE * 2)}>Show more ({shown.length - limit} left)</button>
+        </div>
+      )}
+      {all.length > 0 && shown.length === 0 && (
+        <div className="notice info">No leads match these filters. <button className="small ghost" onClick={() => { setFilter({ ...NO_FILTERS }); setGroup("all"); setOnlyNew(false); }}>Clear filters</button></div>
       )}
 
       {limited && !pro && (
