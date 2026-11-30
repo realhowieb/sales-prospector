@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AppIcon, APPS, type App } from "@/lib/apps";
+import { pickPromo, PromoCard } from "@/lib/promos";
 import { authConfigured, supabase } from "@/lib/supabase";
 import { go, nextFromLocation } from "@/lib/next";
 import { useSession } from "@/lib/useSession";
@@ -96,6 +97,7 @@ export default function Login() {
   if (session === undefined || session) return <p className="muted">Loading…</p>;
 
   const app = APPS.find((a) => a.key === appKey);
+  const promo = pickPromo(appKey, new Date().toLocaleDateString("en-CA"));
   const title = { signin: "Welcome back", signup: "Create your account", reset: "Reset your password", link: "Get a sign-in link" }[mode];
   const sub = {
     signin: app ? `Sign in to continue to ${app.name}.` : "Sign in to your HS Finest account.",
@@ -134,6 +136,7 @@ export default function Login() {
             </li>
           ))}
         </ul>
+        {promo && <PromoCard promo={promo} />}
         <p className="auth-trust muted">🔒 Your data is yours: download it or delete your account any time.</p>
       </aside>
 

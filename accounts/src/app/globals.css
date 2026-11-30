@@ -179,3 +179,24 @@ button.primary { min-height: 48px; font-size: 1rem; }
   .auth-apps { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
   .auth-side .auth-app h2 { font-size: 1.25rem; }
 }
+
+/* Promos: our own apps and features (src/lib/promos.tsx) */
+.promo { display: flex; gap: 14px; align-items: flex-start; padding: 16px; border-radius: var(--radius); text-decoration: none;
+  color: var(--text); border: 1px solid var(--line); background: var(--panel); transition: border-color 0.15s, transform 0.15s; }
+.promo:hover { transform: translateY(-1px); }
+.promo .app-icon { width: 44px; height: 44px; border-radius: 11px; flex: none; }
+.promo-body { display: grid; gap: 4px; min-width: 0; }
+.promo-tag { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+.promo b { font-size: 1.02rem; line-height: 1.3; }
+.promo-text { color: var(--muted); font-size: 0.9rem; line-height: 1.45; }
+.promo-cta { font-weight: 700; font-size: 0.9rem; margin-top: 2px; }
+.promo.scanner { border-color: color-mix(in srgb, var(--scanner) 35%, var(--line)); background: linear-gradient(135deg, var(--scanner-soft), var(--panel) 70%); }
+.promo.scanner .promo-tag, .promo.scanner .promo-cta { color: var(--scanner); }
+.promo.firstknock { border-color: color-mix(in srgb, var(--fk) 35%, var(--line)); background: linear-gradient(135deg, var(--fk-soft), var(--panel) 70%); }
+.promo.firstknock .promo-tag, .promo.firstknock .promo-cta { color: var(--fk); }
+.promo.payday { border-color: color-mix(in srgb, var(--pd) 35%, var(--line)); background: linear-gradient(135deg, var(--pd-soft), var(--panel) 70%); }
+.promo.payday .promo-tag, .promo.payday .promo-cta { color: var(--pd); }
+.promo.crew { border-color: color-mix(in srgb, var(--cw) 35%, var(--line)); background: linear-gradient(135deg, var(--cw-soft), var(--panel) 70%); }
+.promo.crew .promo-tag, .promo.crew .promo-cta { color: var(--cw); }
+.promo.tollguard { border-color: color-mix(in srgb, var(--tg) 35%, var(--line)); background: linear-gradient(135deg, var(--tg-soft), var(--panel) 70%); }
+.promo.tollguard .promo-tag, .promo.tollguard .promo-cta { color: var(--tg); }

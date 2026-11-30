@@ -7,6 +7,7 @@ import { go, loginUrl, nextFromLocation } from "@/lib/next";
 import { useSession } from "@/lib/useSession";
 import YourData from "./YourData";
 import { AppIcon, APPS, type App } from "@/lib/apps";
+import { pickPromo, PromoCard } from "@/lib/promos";
 
 const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
 const month = (iso?: string) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: "long", year: "numeric" }) : "");
@@ -77,6 +78,11 @@ export default function Home() {
           </p>
         </div>
       </section>
+
+      {(() => {
+        const promo = pickPromo(null, new Date().toLocaleDateString("en-CA"));
+        return promo ? <PromoCard promo={promo} /> : null;
+      })()}
 
       <section aria-labelledby="apps-h">
         <div className="section-head">
