@@ -241,6 +241,34 @@ test("Near me: switches right away, and an hour-old location is refreshed on the
   await expect.poll(() => asked.at(-1)).toBe("Campbell, San Jose");   // still fresh: no new location lookup needed
 });
 
+test("Today: route the closest 10 (the stop count is remembered)", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 37.3177, longitude: -121.9695 });
+  await context.addInitScript(() => localStorage.setItem("fk.territory", "San Jose / South Bay"));
+  // 14 mapped leads, the i-th one i blocks east of the rep.
+  const leads = Array.from({ length: 14 }, (_, i) => FEED_ITEM({ id: `osm-node/${i}`, key: `m${i}`, group: "opening", source: "map",
+    source_label: "New on the map", name: `Shop ${i}`, address: `${i} Main St, Campbell`, lat: 37.3177, lon: -121.9695 + (i + 1) * 0.002 }));
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+    "GET /v1/today": (_c, route) => {
+      const source = new URL(route.request().url()).searchParams.get("source")!;
+      const items = source === "map" ? leads : [];
+      return { source, count: items.length, items, limited: false, covered: null };
+    },
+  });
+  await page.goto(`${FIRSTKNOCK}/today/`);
+  await expect(page.getByRole("button", { name: "📍 Route the closest 15" })).toBeVisible();   // the default
+  await page.getByLabel("How many stops").selectOption("10");
+  await page.getByRole("button", { name: "📍 Route the closest 10" }).click();
+  await expect(page).toHaveURL(/\/route\/\?from=picked/);
+  for (const i of [0, 4, 9]) await expect(page.getByText(`Shop ${i}`, { exact: true }).first()).toBeVisible();   // the 10 closest
+  await expect(page.getByText("Shop 10", { exact: true })).toHaveCount(0);                      // the 11th closest isn't on it
+  await page.goto(`${FIRSTKNOCK}/today/`);
+  await expect(page.getByRole("button", { name: "📍 Route the closest 10" })).toBeVisible();   // remembered
+});
+
 test("Spots: log a for-lease building from the sidewalk, read the sign, see a tenant show up", async ({ page, context }) => {
   await signIn(context, { pro: true });
   await context.grantPermissions(["geolocation"]);
