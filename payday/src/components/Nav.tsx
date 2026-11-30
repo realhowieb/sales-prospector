@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { usePlan } from "@/lib/plan";
-import { ACCOUNTS_URL, accountsLogoutUrl } from "@/lib/supabase";
+import { accountsLogoutUrl } from "@/lib/supabase";
 import { useSession } from "./AuthGate";
+import AccountMenu from "./AccountMenu";
+import AppSwitcher from "./AppSwitcher";
 import HsfMark from "./HsfMark";
 
 const LINKS = [
@@ -33,11 +35,10 @@ export default function Nav() {
         ))}
       </nav>
       <div className="account">
+        <AppSwitcher current="payday" />
         {loaded && <Link href="/plan/" className={pro ? "plan-pill pro" : "plan-pill"}>{pro ? "Sales Pro" : "⭐ Upgrade"}</Link>}
-        <a className="muted email" href={`${ACCOUNTS_URL}/`} title="Your HS Finest account">{session.user.email}</a>
-        <button className="ghost" onClick={() => location.assign(accountsLogoutUrl(`${location.origin}/welcome/`))}>
-          Sign out
-        </button>
+        <AccountMenu email={session.user.email ?? ""} onSignOut={() => location.assign(accountsLogoutUrl(`${location.origin}/welcome/`))}
+          extra={<Link role="menuitem" className="acct-item" href="/plan/">Plan &amp; billing</Link>} />
       </div>
     </header>
   );

@@ -434,3 +434,41 @@ button.big { font-size: 1.05rem; padding: 12px 18px; }
 /* HS Finest mark in the header (components/HsfMark.tsx) */
 .brand { display: inline-flex; align-items: center; gap: 8px; }
 .brand .hsf-mark { flex: none; display: block; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2)); }
+
+/* HS Finest app switcher (components/AppSwitcher.tsx) */
+.app-switch { position: relative; }
+.app-switch-btn { display: inline-flex; align-items: center; gap: 6px; }
+.app-switch-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 50; width: min(340px, calc(100vw - 24px));
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22); }
+.app-switch-head { margin: 2px 4px 10px; font-size: 0.8rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.app-switch-head span { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.app-switch-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.app-switch-item { display: grid; justify-items: center; text-align: center; gap: 4px; padding: 10px 4px; border-radius: 10px;
+  color: var(--text); text-decoration: none; }
+.app-switch-item:hover, .app-switch-item:focus-visible { background: var(--bar); text-decoration: none; }
+.app-switch-item.here { background: var(--accent-soft); }
+.app-switch-icon { width: 42px; height: 42px; border-radius: 11px; display: inline-flex; align-items: center; justify-content: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2); }
+.app-switch-item b { font-size: 0.85rem; line-height: 1.2; }
+.app-switch-item small { font-size: 0.72rem; color: var(--muted); line-height: 1.25; }
+.app-switch-account { display: block; margin-top: 8px; padding: 10px 8px 4px; border-top: 1px solid var(--line); font-weight: 600; font-size: 0.88rem; }
+@media (max-width: 720px) { .app-switch-btn span { display: none; } .app-switch-btn { min-width: 44px; justify-content: center; } }
+.app-switch-menu.phone { position: fixed; left: 12px; right: 12px; width: auto; max-height: calc(100vh - 90px); overflow-y: auto; }
+
+/* Account menu (components/AccountMenu.tsx) */
+.acct-menu { position: relative; }
+.acct-btn { width: 36px; height: 36px; min-height: 0; padding: 0; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink);
+  font-weight: 700; font-size: 0.95rem; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
+.acct-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.acct-btn.big { width: 40px; height: 40px; cursor: default; }
+.acct-pop { position: absolute; right: 0; top: calc(100% + 8px); z-index: 50; width: min(280px, calc(100vw - 24px)); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 14px; padding: 8px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22); display: grid; gap: 2px; }
+.acct-who { display: flex; gap: 10px; align-items: center; padding: 8px 8px 12px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.acct-who > span:last-child { display: grid; min-width: 0; }
+.acct-who small { color: var(--muted); font-size: 0.75rem; }
+.acct-who b { font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-item { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 10px 10px; border-radius: 8px; font-size: 0.92rem;
+  color: var(--text); cursor: pointer; }
+.acct-item:hover, .acct-item:focus-visible { background: var(--bar); text-decoration: none; }
+.acct-note { margin: 4px 10px 6px; font-size: 0.75rem; color: var(--muted); }
