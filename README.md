@@ -150,10 +150,25 @@ email only for now. Setup: run [`migrations/035_booked.sql`](migrations/035_book
 `https://booked.hsfinest.com` to `WEB_ORIGINS`; Render static site `cd booked && npm ci && npm run build`,
 publish `booked/out`.
 
+## Closer (closer.hsfinest.com): quote, sign on screen, record the deposit
+
+*Closer by HS Finest*: the rep writes a quote (lines, discount, tax, deposit due, terms, good-until date, and their
+own commission, which the customer never sees), starting from a FirstKnock lead with "✍️ Write a quote" or from
+scratch. The customer signs at `closer.hsfinest.com/q/?c=CODE` (no sign-in): on the rep's phone handed across the
+table, or from a texted link. They type their name, sign with a finger and tick that they accept. Closer stores the
+signature (a small PNG), the time, the address it came from and a SHA-256 fingerprint of exactly what was signed; a
+signed quote can't be edited or deleted. Signing marks the lead Won in FirstKnock (keeping the rep's notes; a new
+`quote-<id>` lead if it didn't come from one), logs the sale in Payday with the rep's default payout rule (skipped,
+not blocked, for a free account at its Payday limit) and emails both sides. Closer takes no payments: the rep records
+the deposit (amount, how, date, note). Free: 5 quotes a month; Sales Pro: unlimited. API: `api/closer.py` (public
+routes rate-limited per address). Setup: run [`migrations/036_closer.sql`](migrations/036_closer.sql); add
+`https://closer.hsfinest.com` to `WEB_ORIGINS`; Render static site `cd closer && npm ci && npm run build`, publish
+`closer/out`.
+
 ## Checks
 
 - `pytest` runs the API and core logic tests.
-- [`e2e/`](e2e/) clicks through the main flows of the FirstKnock, Payday, Crew, Miles, Referrals and Booked websites in a real browser
+- [`e2e/`](e2e/) clicks through the main flows of the FirstKnock, Payday, Crew, Miles, Referrals, Booked and Closer websites in a real browser
   (Playwright), against a fake API: adding Discover leads to the pipeline, phone layout, a saved route
   check-off, logging a Payday sale and the free limit, and joining a Crew team. Build the sites with
   `NEXT_PUBLIC_SUPABASE_URL=https://e2e.supabase.co` (and `NEXT_PUBLIC_ACCOUNTS_URL` for the others),

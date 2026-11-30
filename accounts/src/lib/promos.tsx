@@ -68,6 +68,12 @@ export const PROMOS: Promo[] = [
     cta: "Try Referrals", href: "https://referrals.hsfinest.com/",
   },
   {
+    id: "closer", app: "closer", tag: "New: Closer", notFor: "closer",
+    title: "Close it at the kitchen table",
+    body: "Write the quote, hand them your phone to sign, and record the deposit. It's marked Won and your commission is logged.",
+    cta: "Try Closer", href: "https://closer.hsfinest.com/",
+  },
+  {
     id: "booked", app: "booked", tag: "New: Booked", notFor: "booked",
     title: "\"Not a good time\" doesn't have to be a no",
     body: "Hand them your booking link. They pick a time, get a reminder, and it lands on your FirstKnock route that day.",
