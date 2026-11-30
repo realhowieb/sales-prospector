@@ -510,3 +510,4 @@ button.big { font-size: 1.05rem; padding: 12px 18px; }
 /* Route the closest N: the button and its stop count stay together */
 .closest-group { display: inline-flex; gap: 4px; align-items: center; }
 .closest-group select { width: auto; padding: 4px 6px; font-size: 0.82rem; }
+.add-lead { margin-bottom: 14px; }

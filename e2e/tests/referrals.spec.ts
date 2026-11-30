@@ -87,3 +87,32 @@ test("My Pipeline: referral and booked leads are tagged and can be filtered by w
   await expect(page.locator(".card").filter({ hasText: "Dan Wu" }).getByRole("link", { name: "✍️ Write a quote" }))
     .toHaveAttribute("href", /closer\.hsfinest\.com\/quote\/\?prospect=ref-12&name=Dan%20Wu/);
 });
+
+test("My Pipeline: add a lead met at the door by scanning their business card", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => ({ stages: ["New lead", "Contacted", "Qualified", "Won", "Passed"] }),
+    "GET /v1/pipeline": () => ({ entries: [] }),
+    "POST /v1/pipeline-read-card": () => ({ business: "deedee's Homestyle Restaurant", person: "", title: "", phone: "(408) 261-0568",
+      email: "deedeerestaurant@gmail.com", website: "deedees-restaurant.com", address: "341 Lafayette St Suite 101, Santa Clara, CA 95050",
+      hours: "Wed–Mon 11:30–2:45, 5:30–8:45; closed Tue", kind: "Indian restaurant" }),
+    "PUT /v1/pipeline/*": (c) => ({ ...(c.body as object) }),
+  });
+  await page.goto(`${FIRSTKNOCK}/pipeline/`);
+  await page.getByRole("button", { name: "＋ Add a lead" }).click();
+  // A tiny JPEG stands in for the photo; the fake API "reads" it.
+  const jpeg = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64");
+  await page.getByLabel("Photo of the business card").setInputFiles({ name: "card.jpg", mimeType: "image/jpeg", buffer: jpeg });
+  await expect(page.getByText(/Filled in from the card/)).toBeVisible();
+  await expect(page.getByLabel("Business", { exact: true })).toHaveValue("deedee's Homestyle Restaurant");
+  await page.getByLabel("Note").fill("Owner in after 3");
+  await page.getByRole("button", { name: "Save to pipeline" }).click();
+  await expect(page.getByText("Added deedee's Homestyle Restaurant to your pipeline.")).toBeVisible();
+  const put = calls.find((c) => c.method === "PUT")!;
+  expect(put.path).toMatch(/^\/v1\/pipeline\/card-/);
+  expect(put.body).toMatchObject({ name: "deedee's Homestyle Restaurant", category: "Indian restaurant", stage: "Contacted", phone: "(408) 261-0568",
+    address: "341 Lafayette St Suite 101, Santa Clara, CA 95050", visit: "Talked to owner" });
+  expect((put.body as { note: string }).note).toBe("Email: deedeerestaurant@gmail.com\nWeb: deedees-restaurant.com\nHours: Wed–Mon 11:30–2:45, 5:30–8:45; closed Tue\nOwner in after 3");
+  await expect(page.locator(".card").first().getByText("🪪 Card")).toBeVisible();
+});
