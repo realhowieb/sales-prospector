@@ -165,3 +165,46 @@ test("Today: leads sorted into Opening / Moving / Building out, new since last t
   await expect(verve.getByText("✓ In your pipeline")).toBeVisible();
   expect(calls.find((c) => c.method === "PUT")!.path).toBe("/v1/pipeline/permit-1");
 });
+
+test("Near me: Discover searches around the rep, nearest first", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 37.4443, longitude: -122.1598 });
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => OPTIONS,
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+    "GET /v1/discover": () => ({ area: "1 mile of you", count: 2, limited: false, prospects: [
+      { ...PROSPECTS[0], miles: 0.42 }, { ...PROSPECTS[1], miles: 0.05 }] }),
+  });
+  await page.goto(`${FIRSTKNOCK}/discover/`);
+  await page.getByRole("button", { name: "📍 Near me" }).click();
+  await expect(page.getByText("Businesses in 1 mile of you")).toBeVisible();
+  const first = page.locator("tbody tr").first();
+  await expect(first).toContainText("Lynn Auto Machine");   // nearest first
+  await expect(first).toContainText("here");
+  expect(calls.filter((c) => c.path === "/v1/discover")).toHaveLength(1);
+});
+
+test("Near me: Today uses the cities around the rep", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 37.4443, longitude: -122.1598 });
+  const asked: string[] = [];
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+    "GET /v1/near": () => ({ label: "Near me", cities: [{ city: "Palo Alto", miles: 0 }, { city: "Menlo Park", miles: 0.4 }] }),
+    "GET /v1/today": (_c, route) => {
+      const u = new URL(route.request().url());
+      asked.push(u.searchParams.get("cities")!);
+      const source = u.searchParams.get("source")!;
+      return { source, count: (FEED[source] ?? []).length, items: FEED[source] ?? [], limited: false, covered: null };
+    },
+  });
+  await page.goto(`${FIRSTKNOCK}/today/`);
+  await page.getByLabel("Territory").selectOption("near");
+  await expect(page.getByRole("button", { name: "↻ Update location" })).toBeVisible();
+  await expect.poll(() => asked.at(-1)).toBe("Palo Alto, Menlo Park");
+  await expect(page.getByLabel("Territory")).toContainText("Near me (Palo Alto, Menlo Park)");
+});

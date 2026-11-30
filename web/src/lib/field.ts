@@ -258,3 +258,20 @@ export function visitFields(v: Visit, source: "pipeline" | "route") {
   const id = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return { visit: v.label, visit_id: id, visit_date: localDate(), visit_source: source };
 }
+
+// ----------------------------------------------------------------------------
+// The rep's location ("Near me")
+// ----------------------------------------------------------------------------
+/** The phone's location, or a plain-English error. Cached by the browser for five minutes. */
+export function whereAmI(): Promise<{ lat: number; lon: number }> {
+  return new Promise((resolve, reject) => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) return reject(new Error("This browser can't share your location."));
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
+      () => reject(new Error("Couldn't get your location. Allow location for this site in your browser settings, then try again.")),
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 },
+    );
+  });
+}
+
+export const milesLabel = (m: number) => (m < 0.1 ? "here" : m < 10 ? `${m.toFixed(1)} mi` : `${Math.round(m)} mi`);

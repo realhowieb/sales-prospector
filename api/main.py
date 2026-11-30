@@ -11,7 +11,8 @@ GET  /v1/leads/news                   local news about openings, leases and move
 GET  /v1/leads/new-on-map             businesses newly added to OpenStreetMap
 GET  /v1/leads/permits                commercial build-out / move-in permits (Palo Alto so far)
 GET  /v1/today?source=…&cities=…       the Today feed: leads sorted into Opening / Moving / Building out, with stage
-GET  /v1/discover                     businesses in an area by category, scored
+GET  /v1/near?lat&lon                  the cities around the rep (for "Near me")
+GET  /v1/discover                     businesses in an area by category, scored (lat/lon/radius_mi: around the rep)
 GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}   (a PUT with `visit` also records a door knock)
 GET  /v1/stats?days=28                 the rep's door knocks, answers and wins
 GET/POST /v1/routes · GET/PUT/DELETE /v1/routes/{id} · POST /v1/routes/{id}/visit   saved knock routes
@@ -55,6 +56,7 @@ from api import saved_routes as sroutes
 from api import payday_rules as prules
 from api import payday_alerts
 from api import today as today_mod
+from api import near as near_mod
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
 from api import cache
@@ -409,17 +411,39 @@ def today_feed(source: Literal["permits", "licenses", "news", "map"], cities: tu
     return {"source": source, "count": len(items), "items": shown, "limited": limited, "covered": covered}
 
 
+@app.get("/v1/near")
+def near_me(lat: float = Query(..., ge=32, le=42.1), lon: float = Query(..., ge=-124.5, le=-114),
+            radius_mi: float = Query(8, ge=1, le=25), user: User = Depends(current_user)) -> dict:
+    """The cities around the rep (California only, like every territory), nearest first."""
+    def places(la, lo, r):
+        q = near_mod.places_query(la, lo, r)
+        try:
+            return near_mod.parse_places(cached(("places", round(la, 2), round(lo, 2), r), 7 * 86400, lambda: overpass(q)))
+        except HTTPException:
+            return []
+    cities = near_mod.nearby_cities(lat, lon, radius_mi, trigger_leads.CITY_BBOXES, places)
+    if not cities:
+        raise HTTPException(404, "Couldn't find any cities near you. Pick a territory instead.")
+    return {"cities": cities, "label": "Near me"}
+
+
 @app.get("/v1/discover")
 def discover(metro: str = "", area: str = "", categories: str = Query(..., description="Comma-separated"),
              profile: str = "", trade: str = trades.DEFAULT_TRADE, cap: int = Query(200, ge=10, le=500),
-             user: User = Depends(current_user)) -> dict:
+             lat: float | None = Query(None, ge=-90, le=90), lon: float | None = Query(None, ge=-180, le=180),
+             radius_mi: float = Query(1, ge=0.25, le=10), user: User = Depends(current_user)) -> dict:
     cats = [c.strip() for c in categories.split(",") if c.strip() in discover_core.CATEGORIES]
     if not cats:
         raise HTTPException(422, "Pick at least one category.")
     profile = profile or trades.get(trade)["profile"]
     if profile not in PRODUCT_PROFILES:
         raise HTTPException(422, "Unknown sales profile.")
-    if area.strip():
+    near = lat is not None and lon is not None
+    if near:  # around the rep: nearest first
+        lat, lon = round(lat, 3), round(lon, 3)  # ~100 m: nearby searches share the map cache
+        bbox = near_mod.bbox_around(lat, lon, radius_mi)
+        label = f"{radius_mi:g} mile{'' if radius_mi == 1 else 's'} of you"
+    elif area.strip():
         bbox = cached(("area", area.strip().lower()), 7 * 86400, lambda: geocode_area(area.strip()))
         if bbox is None:
             raise HTTPException(422, f"Couldn't find “{area}”. Try a more specific name.")
@@ -434,6 +458,11 @@ def discover(metro: str = "", area: str = "", categories: str = Query(..., descr
     query = discover_core.build_query(bbox, cats, cap)
     elements = cached(("discover", query), 3600, lambda: discover_fetch(query))
     rows = discover_core.parse_listings(elements, profile)
+    if near:
+        for r in rows:
+            if r.get("lat") is not None and r.get("lon") is not None:
+                r["miles"] = round(near_mod.miles(lat, lon, float(r["lat"]), float(r["lon"])), 2)
+        rows.sort(key=lambda r: r.get("miles", 99))
     t = trades.get(trade)
     for r in rows:
         bucket = trades.bucket_of_text(f"{r.get('category', '')} {r.get('name', '')}")

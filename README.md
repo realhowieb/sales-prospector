@@ -50,7 +50,8 @@ stage and an estimated opening window, from the public records:
 - Liquor licenses: pending (opens in ~1–3 months) or just licensed; the owner's name to ask for.
 - News: moving / new lease (Moving) or opening; New on the map: just opened.
 - Square footage when the permit or headline mentions it, plus contractor and job value for permits.
-"Show on map" places them; "Route the closest 5" finds the five nearest to where the rep is standing and opens
+**📍 Near me** (in the territory list) uses the cities around where the rep is standing (`GET /v1/near`), and
+**Nearest first** sorts the feed by distance. "Show on map" places them; "Route the closest 5" finds the five nearest to where the rep is standing and opens
 them as a knock route. API: `GET /v1/today?source=permits|licenses|news|map&cities=…` (`api/today.py`).
 
 ## Payday (payday.hsfinest.com): commission tracker
