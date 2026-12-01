@@ -27,6 +27,7 @@ Closer (closer.hsfinest.com): GET/POST /v1/quotes · GET/PUT/DELETE /v1/quotes/{
 GET  /v1/discover                     businesses in an area by category, scored (lat/lon/radius_mi: around the rep)
 GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}   (a PUT with `visit` also records a door knock)
 POST /v1/pipeline-read-card          a business card photo -> lead details (the photo isn't kept)
+POST /v1/route-plan                  Plan my day: the most important stops, in order, with a reason each
 GET  /v1/stats?days=28                 the rep's door knocks, answers and wins
 GET/POST /v1/routes · GET/PUT/DELETE /v1/routes/{id} · POST /v1/routes/{id}/visit   saved knock routes
 GET/PUT /v1/digest · POST /v1/digest/test   lead email settings (daily or weekly) / send a test now
@@ -79,6 +80,7 @@ from api import tolls as tolls_mod
 from api import referrals as ref_mod
 from api import booked as booked_mod
 from api import cards as cards_mod
+from api import route_plan
 from api import closer as closer_mod
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
@@ -530,6 +532,52 @@ def spots_read_sign(body: SignPhoto, user: User = Depends(current_user)) -> dict
     if not out:
         raise HTTPException(422, "Couldn't read a sign in that photo. Try a closer shot, or type the details.")
     return out
+
+
+class PlanCandidate(BaseModel):
+    id: str = Field(..., max_length=200)
+    name: str = Field("", max_length=200)
+    category: str = Field("", max_length=120)
+    address: str | None = Field(None, max_length=300)
+    stage: str = Field("", max_length=40)
+    next_follow_up: str | None = Field(None, max_length=10)
+    outcome: str | None = Field(None, max_length=200)
+    call_attempts: int | None = Field(None, ge=0, le=999)
+    last_contacted: str | None = Field(None, max_length=10)
+    note: str | None = Field(None, max_length=4000)
+    lat: float | None = Field(None, ge=-90, le=90)
+    lon: float | None = Field(None, ge=-180, le=180)
+    booking_time: str | None = Field(None, max_length=20)   # "10:30 AM" for a booking today
+    tenant: str | None = Field(None, max_length=200)       # a spot where someone's moving in
+    lead_score: int | None = Field(None, ge=0, le=100)
+
+
+class PlanStart(BaseModel):
+    lat: float = Field(..., ge=-90, le=90)
+    lon: float = Field(..., ge=-180, le=180)
+
+
+class PlanIn(BaseModel):
+    stops: int = Field(15, ge=1, le=25)
+    start: PlanStart | None = None
+    candidates: list[PlanCandidate] = Field(..., min_length=1, max_length=400)
+    today: date | None = None
+    now: str | None = Field(None, max_length=5)   # the rep's local time, "HH:MM"
+
+
+@app.post("/v1/route-plan")
+def route_plan_day(body: PlanIn, user: User = Depends(current_user)) -> dict:
+    """Plan my day: the most important stops, most important first, with a short reason each."""
+    limits.limit(f"plan:{user.id}", 30, 3600, "That's a lot of plans for one hour. Try again in a bit.")
+    cands = [c.model_dump() for c in body.candidates]
+    now = None
+    if body.now:
+        try:
+            now = datetime.strptime(body.now, "%H:%M")
+        except ValueError:
+            now = None
+    return route_plan.plan(cands, body.stops, local_today(body.today), now, body.start.model_dump() if body.start else None,
+                           use_ai=spots_mod.ai_available())
 
 
 @app.post("/v1/pipeline-read-card")

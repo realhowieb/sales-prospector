@@ -4,15 +4,21 @@ import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import type { MapPoint } from "@/components/LeadMap";
-import { api, type PipelineEntry, type SavedRoute } from "@/lib/api";
+import { api, type Booking, type PipelineEntry, type SavedRoute } from "@/lib/api";
 import {
-  addressFromNote, googleMapsLinks, located, lookupAddress, miles, orderRoute, routeMiles, splitOutliers, takeRouteStops,
+  addressFromNote, googleMapsLinks, located, lookupAddress, miles, orderRoute, routeMiles, splitOutliers, takeRouteStops, whereAmI,
   type Located, type Stop,
 } from "@/lib/field";
 
 const LeadMap = dynamic(() => import("@/components/LeadMap"), { ssr: false, loading: () => <p className="muted">Loading map…</p> });
 
-type Candidate = Stop & { entry?: PipelineEntry; due?: boolean; stage?: string; fresh?: boolean };
+type Candidate = Stop & { entry?: PipelineEntry; due?: boolean; stage?: string; fresh?: boolean; booking_time?: string };
+type PlanStop = { id: string; reason: string; tier: "must" | "high" | "normal" };
+type Plan = { stops: PlanStop[]; summary: string; by: "ai" | "score" };
+const PLAN_COUNTS = [5, 10, 15, 20, 25];
+const COUNT_KEY = "fk.today.closest";   // the same stop count as Today's "Route the closest"
+const hhmm = (iso: string) => { const d = new Date(iso); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).toLowerCase();
 
 const today = () => new Date().toLocaleDateString("en-CA");
 
@@ -31,6 +37,8 @@ export default function RoutePage() {
   const [saved, setSaved] = useState<SavedRoute | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [planCount, setPlanCount] = useState(15);
 
   useEffect(() => {
     const picked = new URLSearchParams(location.search).get("from") === "picked" ? takeRouteStops() : [];
@@ -41,20 +49,69 @@ export default function RoutePage() {
       return;
     }
     api<{ entries: PipelineEntry[] }>("/v1/pipeline")
-      .then((r) => {
+      .then(async (r) => {
         const t = today();
         const open = r.entries.filter((e) => e.stage !== "Won" && e.stage !== "Passed");
+        // Today's bookings: fixed times the plan has to keep.
+        const booked = await api<{ bookings: Booking[] }>("/v1/bookings").then((b) => b.bookings).catch(() => [] as Booking[]);
+        const todays = booked.filter((b) => b.status === "booked" && new Date(b.starts_at).toLocaleDateString("en-CA") === t);
         const list: Candidate[] = open.map((e) => ({
           id: e.prospect_id, name: e.name || e.prospect_id, entry: e, stage: e.stage,
           address: e.address || addressFromNote(e.note || ""), lat: e.lat ?? null, lon: e.lon ?? null,
           due: Boolean(e.next_follow_up && e.next_follow_up <= t),
         }));
+        for (const b of todays) {
+          const id = b.prospect_id || `book-${b.id}`;
+          const have = list.find((c) => c.id === id);
+          if (have) Object.assign(have, { booking_time: hhmm(b.starts_at), due: true, name: `${have.name} · ${clock(b.starts_at)}` });
+          else list.push({ id, name: `${b.name} · ${clock(b.starts_at)}`, address: b.address || "", lat: null, lon: null, due: true, booking_time: hhmm(b.starts_at) });
+        }
         list.sort((a, b) => Number(b.due) - Number(a.due) || a.name.localeCompare(b.name));
         setCands(list);
         setChosen(new Set(list.filter((c) => c.due).map((c) => c.id)));
       })
       .catch((e) => setError((e as Error).message));
   }, []);
+
+  useEffect(() => {
+    try {
+      const n = Number(localStorage.getItem(COUNT_KEY));
+      if (PLAN_COUNTS.includes(n)) setPlanCount(n);
+    } catch {}
+  }, []);
+
+  /** Plan my day: the most important stops, in that order, with a reason for each. */
+  async function planDay() {
+    setError("");
+    setBusy("Getting your location…");
+    let start: { lat: number; lon: number } | null = null;
+    try {
+      start = await whereAmI();
+      setHere(start);
+      setUseHere(true);
+    } catch {}   // no location: plan anyway, from the first stop
+    setBusy("Planning your day…");
+    try {
+      const p = await api<Plan>("/v1/route-plan", {
+        method: "POST",
+        body: {
+          stops: planCount, start, today: today(), now: new Date().toTimeString().slice(0, 5),
+          candidates: (cands ?? []).slice(0, 400).map((c) => ({
+            id: c.id, name: c.entry?.name || c.name, category: c.entry?.category || "", address: c.address || null, stage: c.stage || "",
+            next_follow_up: c.entry?.next_follow_up || null, outcome: c.entry?.outcome || null, call_attempts: c.entry?.call_attempts ?? null,
+            last_contacted: c.entry?.last_contacted || null, note: c.entry?.note?.slice(0, 600) || null,
+            lat: c.lat ?? null, lon: c.lon ?? null, booking_time: c.booking_time || null,
+          })),
+        },
+      });
+      setPlan(p);
+      setChosen(new Set(p.stops.map((x) => x.id)));
+      await build(p.stops.map((x) => x.id), start, p);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy("");
+    }
+  }
 
   function locateMe(on: boolean) {
     setUseHere(on);
@@ -74,12 +131,15 @@ export default function RoutePage() {
     );
   }
 
-  async function build() {
+  /** `order`: keep the stops in this order (a plan, most important first) instead of the shortest drive. */
+  async function build(order?: string[], start?: { lat: number; lon: number } | null, planned?: Plan) {
     setError("");
     setRoute(null);
     setSaved(null);
     setSaveError("");
-    const picks = (cands ?? []).filter((c) => chosen.has(c.id));
+    if (!planned) setPlan(null);
+    const pickIds = order ? new Set(order) : chosen;
+    const picks = (cands ?? []).filter((c) => pickIds.has(c.id));
     const ready: Located[] = [];
     const lost: Candidate[] = [];
     let n = 0;
@@ -119,7 +179,10 @@ export default function RoutePage() {
       setError("None of the picked leads have an address we could find. Add an address to those leads in My Pipeline and try again.");
       return;
     }
-    setRoute(orderRoute(kept, useHere ? here : null));
+    if (order) {
+      const rank = new Map(order.map((id, i) => [id, i]));
+      setRoute([...kept].sort((a, b) => (rank.get(a.id) ?? 999) - (rank.get(b.id) ?? 999)));
+    } else setRoute(orderRoute(kept, start !== undefined ? start : useHere ? here : null));
     if (!routeName) setRouteName(defaultRouteName(kept));
   }
 
@@ -143,6 +206,7 @@ export default function RoutePage() {
     }
   }
 
+  const why = useMemo(() => new Map((plan?.stops ?? []).map((x) => [x.id, x])), [plan]);
   const links = useMemo(() => (route ? googleMapsLinks(route, useHere ? here : null) : []), [route, here, useHere]);
   const points = useMemo<MapPoint[]>(
     () => (route ?? []).map((s) => ({ id: s.id, lat: s.lat, lon: s.lon, label: s.name, detail: s.address || "", heat: "" })),
@@ -177,6 +241,24 @@ export default function RoutePage() {
       )}
 
       {cands.length > 0 && (
+        <div className="panel plan-day">
+          <div className="row">
+            <div style={{ flex: "1 1 260px" }}>
+              <b>✨ Plan my day</b>
+              <div className="muted" style={{ fontSize: "0.85rem" }}>
+                Picks your most important stops and puts them in order: bookings at their time, overdue and due follow-ups, &quot;come back&quot; doors, then your strongest leads, without zigzagging.
+              </div>
+            </div>
+            <select aria-label="Stops to plan" value={planCount} disabled={Boolean(busy)}
+              onChange={(e) => { const n = Number(e.target.value); setPlanCount(n); try { localStorage.setItem(COUNT_KEY, String(n)); } catch {} }}>
+              {PLAN_COUNTS.map((n) => <option key={n} value={n}>{n} stops</option>)}
+            </select>
+            <button disabled={Boolean(busy)} onClick={planDay}>{busy ? "Planning…" : "✨ Plan my day"}</button>
+          </div>
+        </div>
+      )}
+
+      {cands.length > 0 && (
         <div className="panel">
           <div className="row" style={{ marginBottom: 8 }}>
             <b>{fromPicked ? "Leads you picked" : "Your open leads"}</b>
@@ -207,7 +289,7 @@ export default function RoutePage() {
               <input type="checkbox" checked={useHere} onChange={(e) => locateMe(e.target.checked)} /> Start from where I am
             </label>
             <span style={{ flex: 1 }} />
-            <button disabled={chosen.size < 1 || Boolean(busy) || (useHere && !here)} onClick={build}>
+            <button disabled={chosen.size < 1 || Boolean(busy) || (useHere && !here)} onClick={() => build()}>
               {busy ? "Working…" : `Build route (${chosen.size})`}
             </button>
           </div>
@@ -245,6 +327,14 @@ export default function RoutePage() {
             ))}
           </div>
           {links.length > 1 && <p className="muted">Google Maps takes about 10 stops per link, so long routes come in parts. Each part starts where the last one ended.</p>}
+          {plan && (
+            <div className="notice info plan-summary">
+              <b>{plan.by === "ai" ? "✨ Planned for you" : "Planned by priority"}:</b> {plan.summary}{" "}
+              <button className="small ghost" onClick={() => { setPlan(null); setRoute((r) => (r ? orderRoute(r, useHere ? here : null) : r)); }}>
+                Shortest drive instead
+              </button>
+            </div>
+          )}
           <LeadMap points={points} route start={useHere ? here : null} />
           <ol className="route-list">
             {route.map((s, i) => {
@@ -252,6 +342,7 @@ export default function RoutePage() {
               return (
                 <li key={s.id}>
                   <b>{s.name}</b>
+                  {why.get(s.id) && <span className={`plan-why ${why.get(s.id)!.tier}`}>{why.get(s.id)!.tier === "must" ? "⏰ " : why.get(s.id)!.tier === "high" ? "⭐ " : ""}{why.get(s.id)!.reason}</span>}
                   <span className="muted">{[s.address, prev && `${miles(prev, s).toFixed(1)} mi`].filter(Boolean).join(" · ")}</span>
                 </li>
               );

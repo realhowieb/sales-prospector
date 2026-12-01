@@ -512,3 +512,10 @@ button.big { font-size: 1.05rem; padding: 12px 18px; }
 .closest-group select { width: auto; padding: 4px 6px; font-size: 0.82rem; }
 .add-lead { margin-bottom: 14px; }
 .spot-edit { display: grid; gap: 8px; padding: 10px; border-radius: 8px; background: var(--bar); margin: 6px 0; }
+
+/* Plan my day */
+.plan-day { margin-bottom: 14px; border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.plan-day select { width: auto; }
+.plan-why { display: block; font-size: 0.82rem; color: var(--accent); font-weight: 600; }
+.plan-why.normal { color: var(--muted); font-weight: 500; }
+.plan-summary { margin: 10px 0; }
