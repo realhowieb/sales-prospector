@@ -519,3 +519,10 @@ button.big { font-size: 1.05rem; padding: 12px 18px; }
 .plan-why { display: block; font-size: 0.82rem; color: var(--accent); font-weight: 600; }
 .plan-why.normal { color: var(--muted); font-weight: 500; }
 .plan-summary { margin: 10px 0; }
+
+/* Import a lead list */
+.import-leads { margin-bottom: 14px; }
+.import-preview { max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.import-preview table { width: 100%; font-size: 0.85rem; }
+.import-preview tr.dupe { opacity: 0.45; }
+.import-preview .tag { margin-left: 6px; }

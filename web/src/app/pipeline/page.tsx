@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import AddLead from "@/components/AddLead";
+import ImportLeads from "@/components/ImportLeads";
 import PipelineTabs from "@/components/PipelineTabs";
 import { api, downloadCsv, parseCsv, toCsv, type Options, type PipelineEntry } from "@/lib/api";
 import { PAYDAY_URL } from "@/lib/planData";
@@ -37,7 +38,8 @@ export default function Pipeline() {
   const [stages, setStages] = useState<string[]>(["New lead", "Contacted", "Qualified", "Won", "Passed"]);
   const [filter, setFilter] = useState("All");
   const [source, setSource] = useState("All");
-  const [adding, setAdding] = useState(false);   // where leads came from: Referral, Booked, Discover…
+  const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);   // where leads came from: Referral, Booked, Discover…
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [saving, setSaving] = useState<string>("");
@@ -197,6 +199,17 @@ export default function Pipeline() {
           setInfo(`Added ${e.name} to your pipeline.`);
         }} />
       )}
+      {importing && entries && (
+        <ImportLeads existing={entries} onClose={() => setImporting(false)}
+          onOwnExport={(f) => { setImporting(false); importCsv(f); }}
+          onDone={async (n) => {
+            setImporting(false);
+            const r = await api<{ entries: PipelineEntry[] }>("/v1/pipeline").catch(() => null);
+            if (r) setEntries(r.entries);
+            setSource("📄 Imported");
+            setInfo(`Imported ${n} lead${n === 1 ? "" : "s"}. Showing your imported leads: plan a route or Plan my day to start knocking.`);
+          }} />
+      )}
       {error && <div className="notice error">{error}</div>}
       {info && <div className="notice info">{info}</div>}
       {!entries && !error && <p className="muted">Loading…</p>}
@@ -259,7 +272,7 @@ export default function Pipeline() {
             <Link className="button ghost" href="/route/">🧭 Plan a route</Link>
             <button className="ghost" disabled={!entries.length} onClick={exportCalendar}
               title="Download your follow-up dates for Google, Apple or Outlook Calendar">📅 Add to calendar</button>
-            <button className="ghost" onClick={() => fileRef.current?.click()}>Import CSV</button>
+            <button className="ghost" onClick={() => setImporting((x) => !x)}>📥 Import a list</button>
             <button className="ghost" disabled={!entries.length}
               onClick={() => downloadCsv("pipeline.csv", toCsv(entries as unknown as Record<string, unknown>[], EXPORT_COLS))}>
               Download CSV
