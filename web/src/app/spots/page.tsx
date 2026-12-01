@@ -26,6 +26,18 @@ const daysAgo = (iso: string) => Math.round((Date.parse(today()) - Date.parse(is
 const fresh = (m: Match) => daysAgo(m.found_on) <= 7;
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
+/**
+ * What a spot is watched by: the street number and the street's first word, the same rule as the server
+ * (api/spots.py address_key). Empty when the address has no street number, so nothing can match it.
+ */
+function watchKey(address: string | null | undefined): string {
+  if (!address) return "";
+  const first = address.split(",")[0].replace(/\b(suite|ste|unit|apt|#)\s*\S+/gi, " ").replace(/[^A-Za-z0-9 ]/g, " ").trim().split(/\s+/);
+  if (first.length < 2 || !/^\d+[a-z]?$/i.test(first[0])) return "";
+  const street = first.slice(1).filter((w) => !/^[nsew]$/i.test(w));
+  return street.length ? `${first[0]} ${street[0]}…` : "";
+}
+
 export default function Spots() {
   const [spots, setSpots] = useState<Spot[] | null>(null);
   const [signReader, setSignReader] = useState(false);
@@ -140,6 +152,21 @@ export default function Spots() {
     }
   }
 
+  /** Fix a spot's address (or note): what it watches follows the address, so re-check right after. */
+  async function saveEdit(s: Spot) {
+    if (!edit) return;
+    setBusy(`edit${s.id}`);
+    try {
+      await api(`/v1/spots/${s.id}`, { method: "PUT", body: { address: edit.address.trim() || null, city: edit.city.trim() || null, note: edit.note.trim() || null } });
+      setEdit(null);
+      await load(true);
+    } catch (e) {
+      setMsg({ kind: "error", text: (e as Error).message });
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function remove(s: Spot) {
     if (!confirm(`Delete the spot at ${s.address || "this location"}?`)) return;
     try {
@@ -167,6 +194,7 @@ export default function Spots() {
     }
   }
 
+  const [edit, setEdit] = useState<{ id: number; address: string; city: string; note: string } | null>(null);
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...(d ?? blank()), [k]: v }));
   const shown = (spots ?? []).filter((s) => s.status === tab);
   const count = (st: Status) => (spots ?? []).filter((s) => s.status === st).length;
@@ -262,13 +290,34 @@ export default function Spots() {
                     ))}
                   </ul>
                 ) : s.status === "watching" ? (
-                  <p className="muted" style={{ margin: 0, fontSize: "0.85rem" }}>Watching for permits, licenses and news at this address. Nothing yet.</p>
+                  watchKey(s.address) ? (
+                    <p className="muted" style={{ margin: 0, fontSize: "0.85rem" }}>
+                      👁 Watching <b>{watchKey(s.address)}</b>{s.city ? ` in ${s.city}` : ""} for building permits, liquor licenses, new map listings and news. Nothing yet.
+                    </p>
+                  ) : (
+                    <p className="notice error" style={{ margin: 0, fontSize: "0.85rem" }}>
+                      Not watching: there&apos;s no street number, so no record can match it. <button className="small" onClick={() => setEdit({ id: s.id, address: s.address ?? "", city: s.city ?? "", note: s.note ?? "" })}>Add the number</button>
+                    </p>
+                  )
                 ) : null}
+                {edit?.id === s.id && (
+                  <div className="spot-edit">
+                    <label>Address<input value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} maxLength={300} placeholder="10045 East Estates Drive, Unit 5" /></label>
+                    <label>City<input value={edit.city} onChange={(e) => setEdit({ ...edit, city: e.target.value })} maxLength={120} /></label>
+                    <label>Note<input value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} maxLength={300} /></label>
+                    {edit.address.trim() && !watchKey(edit.address) && <p className="muted" style={{ margin: 0, fontSize: "0.8rem" }}>Start with the street number so it can be watched (e.g. 10045 East Estates Drive).</p>}
+                    <div className="row">
+                      <button className="small" disabled={busy === `edit${s.id}`} onClick={() => saveEdit(s)}>{busy === `edit${s.id}` ? "Saving…" : "Save"}</button>
+                      <button className="small ghost" onClick={() => setEdit(null)}>Cancel</button>
+                    </div>
+                  </div>
+                )}
                 <div className="row spot-actions">
                   {inPipeline.has(`spot-${s.id}`) ? <span className="muted">✓ In pipeline</span> : <button className="small" onClick={() => toPipeline(s)}>Add to pipeline</button>}
                   {s.status !== "won" && <button className="small ghost" onClick={() => setStatus(s, "won")}>Won</button>}
                   {s.status !== "closed" ? <button className="small ghost" onClick={() => setStatus(s, "closed")}>Close</button>
                     : <button className="small ghost" onClick={() => setStatus(s, "watching")}>Watch again</button>}
+                  <button className="small ghost" onClick={() => setEdit({ id: s.id, address: s.address ?? "", city: s.city ?? "", note: s.note ?? "" })}>Edit</button>
                   {place && <a className="small" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`} target="_blank" rel="noopener noreferrer">Map</a>}
                   <span className="spacer" />
                   <button className="small ghost" onClick={() => remove(s)} aria-label={`Delete spot ${s.address ?? ""}`}>✕</button>

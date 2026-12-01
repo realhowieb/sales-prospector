@@ -295,6 +295,28 @@ test("Spots: in a shopping center, the storefront's address beats the house behi
   await expect(page.getByLabel("Address")).toHaveValue("10045 East Estates Drive, Unit 5");
 });
 
+test("Spots: a spot with no street number says it isn't watched; Edit adds the number and it's watched", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  let spots: Record<string, unknown>[] = [{ id: 7, address: "East Estates Drive", city: "Cupertino", lat: 37.32, lon: -122.01, kind: "vacant",
+    note: "Unit 10065", broker_name: null, broker_company: null, broker_phone: null, broker_email: null, status: "watching", matches: [],
+    created_at: "2026-11-30T18:00:00Z" }];
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+    "GET /v1/spots": () => ({ spots, sign_reader: true, kinds: {} }),
+    "POST /v1/spots/check": () => ({ new: [] }),
+    "PUT /v1/spots/7": (c) => { spots = [{ ...spots[0], ...(c.body as object) }]; return spots[0]; },
+  });
+  await page.goto(`${FIRSTKNOCK}/spots/`);
+  await expect(page.getByText(/Not watching: there's no street number/)).toBeVisible();
+  await page.getByRole("button", { name: "Add the number" }).click();
+  await page.getByLabel("Address", { exact: true }).fill("10065 East Estates Drive");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText(/Watching 10065 East… in Cupertino/)).toBeVisible();
+  expect(calls.find((c) => c.method === "PUT")!.body).toMatchObject({ address: "10065 East Estates Drive", city: "Cupertino" });
+  expect(calls.filter((c) => c.path === "/v1/spots/check").length).toBeGreaterThan(0);   // re-checked right after the fix
+});
+
 test("Spots: log a for-lease building from the sidewalk, read the sign, see a tenant show up", async ({ page, context }) => {
   await signIn(context, { pro: true });
   await context.grantPermissions(["geolocation"]);
