@@ -6,6 +6,8 @@ import LeadTable, { ExtLink, ScoreBar, type Column } from "@/components/LeadTabl
 import type { MapPoint } from "@/components/LeadMap";
 import { api, type Options } from "@/lib/api";
 import { milesLabel, whereAmI } from "@/lib/field";
+import Link from "next/link";
+import { businessHref, rememberBusiness, snapshotOf } from "@/lib/business";
 
 const LeadMap = dynamic(() => import("@/components/LeadMap"), { ssr: false, loading: () => <p className="muted">Loading map…</p> });
 
@@ -18,7 +20,8 @@ const MAP_LIMIT = 80;
 
 const cols: Column<Row>[] = [
   { key: "score", label: "Score", render: (r) => <ScoreBar value={Number(r.score)} /> },
-  { key: "name", label: "Business", className: "name" },
+  { key: "name", label: "Business", className: "name",
+    render: (r) => <Link href={businessHref(String(r.id))} onClick={() => rememberBusiness(snapshotOf(r))}>{String(r.name)}</Link> },
   { key: "category", label: "Category", className: "nowrap" },
   { key: "phone", label: "Phone", className: "nowrap" },
   {
