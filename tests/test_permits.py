@@ -105,6 +105,20 @@ class CityPermitTests(unittest.TestCase):
         self.assertIn("2026-2-SG", {r["Permit #"] for r in permits.parse_san_jose(SJ_CSV, today=date(2026, 11, 27),
                                                                                  include_minor=True)})
 
+    def test_san_jose_survives_stray_line_breaks(self):
+        """A stray carriage return in an unquoted field broke the whole San Jose source ("new-line character seen in
+        unquoted field"); a Unicode line separator inside a quoted description split the row in two."""
+        # A stray quote drops the reader out of quote mode, then a bare carriage return: the error seen live.
+        text = SJ_CSV.replace('"Tenant Improvement","","11/9/2026', '"Tenant Improvement "STOREFRONT" work\rsecond line","","11/9/2026', 1)
+        text = "\r\n".join(text.split("\n")).replace("Teriyaki City Grill #3", "Teriyaki City\u2028Grill #3")
+        rows = {r["Permit #"]: r for r in permits.parse_san_jose(text, today=date(2026, 11, 27))}
+        self.assertEqual(set(rows), {"2026-1-TI", "2026-5-ST"})
+        self.assertEqual(rows["2026-1-TI"]["Business"], "Rosendin Electric")
+        self.assertEqual(rows["2026-5-ST"]["Business"], "Teriyaki City Grill #3")
+
+    def test_clean_csv(self):
+        self.assertEqual(permits.clean_csv("\ufeffa,b\r\n1,x\ry\r\n"), "a,b\n1,x y\n")
+
     def test_san_francisco_change_of_use_is_a_move_in(self):
         rows = permits.parse_san_francisco(SF_ROWS, today=date(2026, 11, 27))
         by = {r["Permit #"]: r for r in rows}

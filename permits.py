@@ -16,6 +16,7 @@ Framework-free so the API and the Streamlit app can share it.
 from __future__ import annotations
 
 import csv
+import logging
 import io
 import math
 import re
@@ -190,7 +191,7 @@ def _finish(records, today: date) -> list[dict]:
 # Palo Alto — data.paloalto.gov CSV
 # --------------------------------------------------------------------------- #
 def palo_alto_records(csv_text: str, since: date, include_minor: bool):
-    for rec in csv.DictReader(io.StringIO(csv_text.lstrip("﻿"))):
+    for rec in csv_rows(csv_text):
         desc = " ".join((rec.get("DESCRIPTION") or "").split())
         status = (rec.get("RECORD STATUS") or "").strip()
         if not desc or status in CLOSED_OUT:
@@ -247,12 +248,30 @@ def download_san_jose(session, user_agent: str, timeout: int = 120) -> str:
         r = session.get(url, headers={"User-Agent": user_agent}, timeout=timeout)
         r.raise_for_status()
         parts.append(r.content.decode("utf-8-sig", errors="replace"))
-    header = parts[0].splitlines()[0] if parts else ""
-    return "\n".join([parts[0]] + ["\n".join(p.splitlines()[1:]) for p in parts[1:] if p.splitlines()[:1] == [header]])
+    # Join on real line breaks only (str.splitlines also splits on characters that can sit inside a quoted field).
+    parts = [clean_csv(p).rstrip("\n") for p in parts]
+    header = parts[0].split("\n", 1)[0] if parts else ""
+    return "\n".join([parts[0]] + [p.split("\n", 1)[1] for p in parts[1:] if p.split("\n", 1)[0] == header and "\n" in p])
+
+
+def clean_csv(text: str) -> str:
+    """Open-data CSVs sometimes carry stray carriage returns or Unicode line separators inside a field, which
+    make Python's csv reader stop with "new-line character seen in unquoted field". Windows line endings become
+    plain ones; any other stray line-break character inside the text becomes a space."""
+    text = text.lstrip("\ufeff").replace("\r\n", "\n")
+    return text.translate({0x0D: " ", 0x0B: " ", 0x0C: " ", 0x1C: " ", 0x1D: " ", 0x1E: " ", 0x85: " ", 0x2028: " ", 0x2029: " "})
+
+
+def csv_rows(text: str):
+    """The rows, and if a malformed line still stops the reader, the rows up to it (logged), not nothing."""
+    try:
+        yield from csv.DictReader(io.StringIO(clean_csv(text), newline=""))
+    except csv.Error as exc:
+        logging.getLogger("permits").warning("Permit CSV stopped early: %s", exc)
 
 
 def san_jose_records(csv_text: str, since: date, include_minor: bool):
-    for rec in csv.DictReader(io.StringIO(csv_text.lstrip("﻿"))):
+    for rec in csv_rows(csv_text):
         if rec.get("FOLDERDESC") != "Commercial/Industrial":
             continue
         use, work = (rec.get("SUBTYPEDESCRIPTION") or "").strip(), (rec.get("WORKDESCRIPTION") or "").strip()
