@@ -29,6 +29,7 @@ GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}   (a PUT with `visit`
 POST /v1/pipeline-read-card          a business card photo -> lead details (the photo isn't kept)
 POST /v1/pipeline-read-list          a photo of a lead list -> the businesses in it (the photo isn't kept)
 POST /v1/route-plan                  Plan my day: the most important stops, in order, with a reason each
+GET  /v1/business                    a business's profile: your history with it and what's happening at its address
 GET  /v1/stats?days=28                 the rep's door knocks, answers and wins
 GET/POST /v1/routes · GET/PUT/DELETE /v1/routes/{id} · POST /v1/routes/{id}/visit   saved knock routes
 GET/PUT /v1/digest · POST /v1/digest/test   lead email settings (daily or weekly) / send a test now
@@ -127,6 +128,23 @@ app.add_middleware(
 # --------------------------------------------------------------------------- #
 def abc_csv() -> str:
     return cached("abc_csv", 6 * 3600, lambda: trigger_leads.download_abc_csv(requests, UA))
+
+
+def likely_city(row: dict, want: str) -> bool:
+    """For a business with no city on the map: False when it sits in a known neighboring city whose center is
+    nearer than the searched city's (downtown Mountain View inside Palo Alto's rectangle); True otherwise."""
+    lat, lon = row.get("lat"), row.get("lon")
+    if lat is None or lon is None:
+        return True
+    boxes = {c.lower(): b for c, b in trigger_leads.CITY_BBOXES.items()}
+    if want not in boxes:
+        return True
+    inside = [(c, b) for c, b in boxes.items() if b[0] <= lat <= b[2] and b[1] <= lon <= b[3]]
+    if len(inside) < 2:
+        return True
+    center = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)  # noqa: E731
+    nearest = min(inside, key=lambda cb: near_mod.miles(lat, lon, *center(cb[1])))[0]
+    return nearest == want
 
 
 def city_bbox(city: str) -> tuple[float, float, float, float] | None:
@@ -533,6 +551,48 @@ def spots_read_sign(body: SignPhoto, user: User = Depends(current_user)) -> dict
     if not out:
         raise HTTPException(422, "Couldn't read a sign in that photo. Try a closer shot, or type the details.")
     return out
+
+
+@app.get("/v1/business")
+def business_profile(id: str = Query("", max_length=200), address: str = Query("", max_length=300),
+                     city: str = Query("", max_length=120), lat: float | None = Query(None, ge=-90, le=90),
+                     lon: float | None = Query(None, ge=-180, le=180), user: User = Depends(current_user),
+                     settings: Settings = Depends(get_settings)) -> dict:
+    """Everything FirstKnock knows about one business: the rep's pipeline entry, door knocks and quotes for it,
+    a Spot they logged there, and permits, liquor licenses, news and new map listings at its address."""
+    entry = next((e for e in pipe.list_entries(settings, user) if e.get("prospect_id") == id), None) if id else None
+    address = address or (entry or {}).get("address") or ""
+    if lat is None and entry:
+        lat, lon = entry.get("lat"), entry.get("lon")
+    city = city.strip() or (address.split(",")[1].strip() if address.count(",") >= 1 else "")
+    knocks = [v for v in visits.list_visits(settings, [user.id], date.today() - timedelta(days=365)) if v.get("prospect_id") == id] if id else []
+    knocks.sort(key=lambda v: v.get("local_date") or "", reverse=True)
+    quotes = []
+    if id:
+        try:
+            quotes = [{k: q.get(k) for k in ("id", "title", "status", "total", "signed_at", "created_at")}
+                      for q in closer_mod.list_quotes(settings, user) if q.get("prospect_id") == id]
+        except HTTPException:
+            quotes = []
+    key = spots_mod.address_key(address)
+    try:
+        spot = next((sp for sp in spots_mod.list_spots(settings, user)
+                     if (key and spots_mod.address_key(sp.get("address")) == key) or (id and id == f"spot-{sp.get('id')}")), None)
+    except HTTPException:
+        spot = None
+    activity: list[dict] = []
+    if city and (key or (lat is not None and lon is not None)):
+        rows: dict[str, list[dict]] = {}
+        for source, fn in SPOT_LOADERS.items():
+            try:
+                rows[source] = fn((city.title(),))
+            except Exception:  # noqa: BLE001 — one source down shouldn't hide the others
+                rows[source] = []
+        activity = spots_mod.find_matches({"address": address, "city": city.title(), "lat": lat, "lon": lon, "created_at": None}, rows)
+        activity.sort(key=lambda m: str(m.get("date") or ""), reverse=True)
+    return {"entry": entry, "visits": knocks[:50], "quotes": quotes, "activity": activity[:30],
+            "spot": {k: spot.get(k) for k in ("id", "kind", "status", "note", "broker_name", "broker_company", "broker_phone", "created_at")} if spot else None,
+            "watchable": bool(key), "city": city}
 
 
 class PlanCandidate(BaseModel):
@@ -1155,6 +1215,11 @@ def discover(metro: str = "", area: str = "", categories: str = Query(..., descr
     query = discover_core.build_query(bbox, cats, cap)
     elements = cached(("discover", query), 3600, lambda: discover_fetch(query))
     rows = discover_core.parse_listings(elements, profile)
+    if not near and area.strip():
+        # A city's map rectangle reaches into its neighbors (Palo Alto's covers downtown Mountain View): when a
+        # business says which city it's in, keep it only if that's the one searched.
+        want = area.split(",")[0].strip().lower()
+        rows = [r for r in rows if (r["city"].strip().lower() == want if r.get("city") else likely_city(r, want))]
     if near:
         for r in rows:
             if r.get("lat") is not None and r.get("lon") is not None:

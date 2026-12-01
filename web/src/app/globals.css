@@ -526,3 +526,16 @@ button.big { font-size: 1.05rem; padding: 12px 18px; }
 .import-preview table { width: 100%; font-size: 0.85rem; }
 .import-preview tr.dupe { opacity: 0.45; }
 .import-preview .tag { margin-left: 6px; }
+/* Business profile */
+.biz-actions { margin: 10px 0 16px; }
+.biz-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+.biz-grid .wide { grid-column: 1 / -1; }
+.biz-grid h2 { margin-top: 0; font-size: 1.1rem; }
+.biz-grid h3 { font-size: 0.95rem; margin: 12px 0 6px; }
+.biz-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 10px; }
+.biz-facts dt { color: var(--muted); }
+.biz-facts dd { margin: 0; }
+.biz-pitch p { margin: 6px 0; }
+.biz-note { display: block; white-space: pre-wrap; color: var(--muted); margin-top: 6px; }
+.biz-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.biz-list li { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; background: var(--bar); }
