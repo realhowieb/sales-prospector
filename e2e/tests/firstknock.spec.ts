@@ -482,3 +482,28 @@ test("Route: ✨ Plan my day puts the most important stops first, with a reason 
   await expect(items.nth(0)).toContainText("Cold Cafe");
   await expect(page.locator(".plan-why")).toHaveCount(0);
 });
+
+test("Business profile: open one from Discover and see what's known, your history and what's at the address", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => OPTIONS,
+    "GET /v1/discover": () => ({ area: "Peninsula, CA", count: 1, limited: false, prospects: [{ ...PROSPECTS[0], hours: "Mo-Sa 08:00-18:00",
+      opener: "Congrats on 20 years!", why: "No website" }] }),
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+    "GET /v1/business": () => ({ entry: null, visits: [], quotes: [], spot: null, watchable: true, city: "Redwood City",
+      activity: [{ key: "permit:1", source: "Building permit", title: "KY's Auto Repair", detail: "Build-out (TI) · Issued", date: "2026-11-20", link: "" }] }),
+    "PUT /v1/pipeline/*": (c) => ({ prospect_id: "node/101", ...(c.body as object) }),
+  });
+  await page.goto(`${FIRSTKNOCK}/discover/`);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("link", { name: "KY's Auto Repair" }).click();
+  await expect(page).toHaveURL(/\/business\/\?id=node%2F101/);
+  await expect(page.getByRole("heading", { name: "KY's Auto Repair" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /📞 Call \+1-650-364-7766/ })).toHaveAttribute("href", "tel:+16503647766");
+  await expect(page.getByText("Mo-Sa 08:00-18:00")).toBeVisible();
+  await expect(page.getByText("“Congrats on 20 years!”")).toBeVisible();
+  await expect(page.getByText(/Building permit:/)).toBeVisible();
+  await page.getByRole("button", { name: "＋ Add to pipeline" }).click();
+  await expect(page.getByRole("link", { name: "✓ In your pipeline" })).toBeVisible();
+});

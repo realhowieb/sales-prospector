@@ -273,7 +273,7 @@ export default function Pipeline() {
               return (
                 <div className={`card ${isDue(e) ? "due" : ""}`} key={e.prospect_id}>
                   <header>
-                    <b>{e.name || e.prospect_id}</b>
+                    <b><Link href={`/business/?id=${encodeURIComponent(e.prospect_id)}`}>{e.name || e.prospect_id}</Link></b>
                     <span className="tag">{e.category}</span>
                     {["🤝 Referral", "📅 Booked", "✍️ Quote", "🪪 Card"].includes(sourceOf(e.prospect_id)) && <span className="tag src">{sourceOf(e.prospect_id)}</span>}
                     <span style={{ flex: 1 }} />
