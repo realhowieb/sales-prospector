@@ -27,6 +27,7 @@ Closer (closer.hsfinest.com): GET/POST /v1/quotes · GET/PUT/DELETE /v1/quotes/{
 GET  /v1/discover                     businesses in an area by category, scored (lat/lon/radius_mi: around the rep)
 GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}   (a PUT with `visit` also records a door knock)
 POST /v1/pipeline-read-card          a business card photo -> lead details (the photo isn't kept)
+POST /v1/pipeline-read-list          a photo of a lead list -> the businesses in it (the photo isn't kept)
 POST /v1/route-plan                  Plan my day: the most important stops, in order, with a reason each
 GET  /v1/business                    a business's profile: your history with it and what's happening at its address
 GET  /v1/stats?days=28                 the rep's door knocks, answers and wins
@@ -638,6 +639,24 @@ def route_plan_day(body: PlanIn, user: User = Depends(current_user)) -> dict:
             now = None
     return route_plan.plan(cands, body.stops, local_today(body.today), now, body.start.model_dump() if body.start else None,
                            use_ai=spots_mod.ai_available())
+
+
+@app.post("/v1/pipeline-read-list")
+def pipeline_read_list(body: SignPhoto, user: User = Depends(current_user)) -> dict:
+    """Read a lead list (a vendor's table, a printout, a screenshot) from a photo. The photo isn't kept."""
+    if not spots_mod.ai_available():
+        raise HTTPException(503, "Reading lists from photos isn't turned on for this server. Import a CSV file instead.")
+    limits.limit(f"list:{user.id}", 20, 3600, "That's a lot of lists for one hour. Try again later, or import a CSV file.")
+    try:
+        image = base64.b64decode(body.image.split(",", 1)[-1], validate=True)
+    except ValueError as exc:
+        raise HTTPException(422, "That photo didn't come through. Try again.") from exc
+    if len(image) > 5_000_000:
+        raise HTTPException(422, "That photo is too big. Try again (the app shrinks it first).")
+    rows = cards_mod.read_list(image, body.media_type)
+    if not rows:
+        raise HTTPException(422, "Couldn't read a list of businesses in that photo. Try a straighter, closer shot, or import a CSV file.")
+    return {"rows": rows}
 
 
 @app.post("/v1/pipeline-read-card")

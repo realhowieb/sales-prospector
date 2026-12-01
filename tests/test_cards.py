@@ -44,5 +44,28 @@ class CardTests(unittest.TestCase):
             self.assertEqual(self.client.post("/v1/pipeline-read-card", json={"image": "not base64!"}).status_code, 422)
 
 
+@unittest.skipIf(cards is None, "fastapi not installed")
+class ListTests(unittest.TestCase):
+    def setUp(self):
+        limits.reset()
+        main.app.dependency_overrides[current_user] = lambda: User(id="u-1", email="rep@example.com", pro=True)
+        main.app.dependency_overrides[get_settings] = lambda: SETTINGS
+        self.client = TestClient(main.app)
+
+    def tearDown(self):
+        main.app.dependency_overrides.clear()
+
+    def test_read_list_route(self):
+        with mock.patch.object(spots, "ai_available", return_value=False):
+            self.assertEqual(self.client.post("/v1/pipeline-read-list", json={"image": "eA=="}).status_code, 503)
+        rows = [{"name": "Fumi Kitchen LLC", "address": "2395 Greer Rd", "city": "Palo Alto", "zip": "94303", "phone": "",
+                 "category": "Restaurants", "contact": "", "email": "", "website": ""}]
+        with mock.patch.object(spots, "ai_available", return_value=True), mock.patch.object(cards, "read_list", return_value=rows):
+            r = self.client.post("/v1/pipeline-read-list", json={"image": "eA=="})
+        self.assertEqual(r.json()["rows"][0]["name"], "Fumi Kitchen LLC")
+        with mock.patch.object(spots, "ai_available", return_value=True), mock.patch.object(cards, "read_list", return_value=None):
+            self.assertEqual(self.client.post("/v1/pipeline-read-list", json={"image": "eA=="}).status_code, 422)
+
+
 if __name__ == "__main__":
     unittest.main()

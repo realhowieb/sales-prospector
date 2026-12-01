@@ -143,3 +143,57 @@ test("Add a lead: no address on the card, so 📍 I'm here fills it from where t
   await expect(page.getByText("Added deedee's Homestyle Restaurant to your pipeline.")).toBeVisible();
   expect(calls.find((c) => c.method === "PUT")!.body).toMatchObject({ address: "341 Lafayette Street Suite 101, Santa Clara", lat: 37.3519, lon: -121.9469 });
 });
+
+test("My Pipeline: import a vendor's lead list (any column names), skipping ones already saved", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => ({ stages: ["New lead", "Contacted", "Qualified", "Won", "Passed"] }),
+    "GET /v1/pipeline": () => ({ entries: [{ prospect_id: "node/1", name: "Fumi Kitchen LLC", category: "Restaurant", stage: "New lead", note: "",
+      next_follow_up: null, outcome: "", address: "2395 Greer Rd" }] }),
+    "PUT /v1/pipeline/*": (c) => ({ ...(c.body as object) }),
+  });
+  const csv = [
+    "Company Name,Address,City,Location ZIP Code,Phone,Primary SIC Description,Executive First Name,Executive Last Name",
+    "Austin Creek Consulting LLC,3639 Haven Ave Unit A242,Menlo Park,94025,Not Available,Consulting Services,Jorge,Fonseca",
+    "Koris Greek Frozen Yogurt LLC,129 Wheeler Ave,Redwood City,94061,Not Available,Yogurt,George,Petroutsas",
+    "Fumi Kitchen LLC,2395 Greer Rd,Palo Alto,94303,Not Available,Restaurants,,",
+    "Tenzai Inc,2550 Sand Hill Rd Ste 200,Menlo Park,94025,(650) 555-0100,Nonclassified Establishments,Aner,Mazursky",
+  ].join("\n");
+  await page.goto(`${FIRSTKNOCK}/pipeline/`);
+  await page.getByRole("button", { name: "📥 Import a list" }).click();
+  await page.getByLabel("CSV file of leads").setInputFiles({ name: "leads.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+  await expect(page.getByText("Read 4 businesses from leads.csv.")).toBeVisible();
+  await expect(page.getByText("Skip 1 already in your pipeline")).toBeVisible();
+  await page.getByRole("button", { name: "Import 3 leads" }).click();
+  await expect(page.getByText(/Imported 3 leads\./)).toBeVisible();
+  const puts = calls.filter((c) => c.method === "PUT");
+  expect(puts).toHaveLength(3);
+  expect(puts[0].body).toMatchObject({ name: "Austin Creek Consulting LLC", category: "Consulting Services", phone: null,
+    address: "3639 Haven Ave Unit A242, Menlo Park 94025", note: "Contact: Jorge Fonseca", stage: "New lead" });
+  expect(puts[2].body).toMatchObject({ name: "Tenzai Inc", category: "New business", phone: "(650) 555-0100" });
+  expect(puts.some((p) => (p.body as { name: string }).name === "Fumi Kitchen LLC")).toBe(false);
+});
+
+test("My Pipeline: import a lead list from a photo", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => ({ stages: ["New lead", "Contacted", "Qualified", "Won", "Passed"] }),
+    "GET /v1/pipeline": () => ({ entries: [] }),
+    "POST /v1/pipeline-read-list": () => ({ rows: [
+      { name: "Cal Boba Group LLC", address: "108 El Camino Real", city: "San Carlos", zip: "94070", phone: "Not Available", category: "Coffee Shops", contact: "Tirtha Dong", email: "", website: "" },
+      { name: "Biscotti Co", address: "1701 Rogers Ave Ste 80", city: "San Jose", zip: "95112", phone: "", category: "Nonclassified Establishments", contact: "Yun Wang", email: "", website: "" },
+    ] }),
+    "PUT /v1/pipeline/*": (c) => ({ ...(c.body as object) }),
+  });
+  await page.goto(`${FIRSTKNOCK}/pipeline/`);
+  await page.getByRole("button", { name: "📥 Import a list" }).click();
+  const jpeg = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==", "base64");
+  await page.getByLabel("Photos of the lead list").setInputFiles({ name: "list.jpg", mimeType: "image/jpeg", buffer: jpeg });
+  await expect(page.getByText(/Read 2 businesses\./)).toBeVisible();
+  await page.getByRole("button", { name: "Import 2 leads" }).click();
+  await expect(page.getByText(/Imported 2 leads\./)).toBeVisible();
+  expect(calls.filter((c) => c.method === "PUT")[0].body).toMatchObject({ name: "Cal Boba Group LLC", phone: null, note: "Contact: Tirtha Dong",
+    address: "108 El Camino Real, San Carlos 94070", category: "Coffee Shops" });
+});
