@@ -440,3 +440,45 @@ test("FirstKnock opens on Today; a brand-new rep sets up there first", async ({ 
   await expect(page.locator(".today-card")).toHaveCount(3);
   await expect(page.getByRole("link", { name: "Trigger Leads" })).toHaveAttribute("href", "/leads/");
 });
+
+test("Route: ✨ Plan my day puts the most important stops first, with a reason each", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 37.3177, longitude: -121.9695 });
+  const at = (i: number) => ({ lat: 37.3177, lon: -121.9695 + i * 0.01 });
+  const today = new Date().toLocaleDateString("en-CA");
+  const ten = new Date(); ten.setHours(10, 30, 0, 0);
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/pipeline": () => ({ entries: [
+      { prospect_id: "node/1", name: "Cold Cafe", category: "Restaurant", stage: "New lead", note: "", next_follow_up: null, outcome: "", ...at(1), address: "1 A St" },
+      { prospect_id: "node/2", name: "Overdue Dental", category: "Dental", stage: "Contacted", note: "", next_follow_up: "2026-11-20", outcome: "Come back", ...at(2), address: "2 B St" },
+      { prospect_id: "book-5", name: "Ana Ruiz", category: "Booked", stage: "Contacted", note: "", next_follow_up: today, outcome: "", ...at(3), address: "3 C St" },
+    ] }),
+    "GET /v1/bookings": () => ({ bookings: [{ id: 5, starts_at: ten.toISOString(), ends_at: ten.toISOString(), name: "Ana Ruiz", email: "a@x.com",
+      phone: null, address: "3 C St", note: null, status: "booked", prospect_id: "book-5", created_at: "2026-11-30T10:00:00Z" }] }),
+    "POST /v1/route-plan": () => ({ by: "ai", summary: "Ana's 10:30 visit first, then the overdue dentist nearby.", stops: [
+      { id: "book-5", reason: "Booked for 10:30", tier: "must" },
+      { id: "node/2", reason: "Follow-up 11 days overdue, said come back", tier: "high" },
+      { id: "node/1", reason: "New cafe on the way back", tier: "normal" },
+    ] }),
+  });
+  await page.goto(`${FIRSTKNOCK}/route/`);
+  await page.getByLabel("Stops to plan").selectOption("5");
+  await page.getByRole("button", { name: "✨ Plan my day" }).click();
+  await expect(page.getByText("✨ Planned for you:")).toBeVisible();
+  const items = page.locator(".route-list li");
+  await expect(items).toHaveCount(3);
+  await expect(items.nth(0)).toContainText("Ana Ruiz");
+  await expect(items.nth(0)).toContainText("⏰ Booked for 10:30");
+  await expect(items.nth(1)).toContainText("Overdue Dental");
+  await expect(items.nth(1)).toContainText("⭐ Follow-up 11 days overdue");
+  const body = calls.find((c) => c.path === "/v1/route-plan")!.body as { stops: number; start: object; candidates: { id: string; booking_time: string | null }[] };
+  expect(body.stops).toBe(5);
+  expect(body.start).toMatchObject({ lat: 37.3177, lon: -121.9695 });
+  expect(body.candidates.find((c) => c.id === "book-5")!.booking_time).toBe("10:30");
+  // Shortest drive instead: same stops, nearest-first order, reasons gone.
+  await page.getByRole("button", { name: "Shortest drive instead" }).click();
+  await expect(items.nth(0)).toContainText("Cold Cafe");
+  await expect(page.locator(".plan-why")).toHaveCount(0);
+});
