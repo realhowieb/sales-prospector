@@ -39,7 +39,10 @@ export default function Pipeline() {
   const [filter, setFilter] = useState("All");
   const [source, setSource] = useState("All");
   const [adding, setAdding] = useState(false);
-  const [importing, setImporting] = useState(false);   // where leads came from: Referral, Booked, Discover…
+  const [importing, setImporting] = useState(false);
+  const importRef = useRef<HTMLDivElement>(null);
+  // The button sits below the call list: bring the panel into view when it opens, not just open it off-screen.
+  useEffect(() => { if (importing) importRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, [importing]);   // where leads came from: Referral, Booked, Discover…
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [saving, setSaving] = useState<string>("");
@@ -199,17 +202,6 @@ export default function Pipeline() {
           setInfo(`Added ${e.name} to your pipeline.`);
         }} />
       )}
-      {importing && entries && (
-        <ImportLeads existing={entries} onClose={() => setImporting(false)}
-          onOwnExport={(f) => { setImporting(false); importCsv(f); }}
-          onDone={async (n) => {
-            setImporting(false);
-            const r = await api<{ entries: PipelineEntry[] }>("/v1/pipeline").catch(() => null);
-            if (r) setEntries(r.entries);
-            setSource("📄 Imported");
-            setInfo(`Imported ${n} lead${n === 1 ? "" : "s"}. Showing your imported leads: plan a route or Plan my day to start knocking.`);
-          }} />
-      )}
       {error && <div className="notice error">{error}</div>}
       {info && <div className="notice info">{info}</div>}
       {!entries && !error && <p className="muted">Loading…</p>}
@@ -278,6 +270,20 @@ export default function Pipeline() {
               Download CSV
             </button>
           </div>
+          {importing && (
+            <div ref={importRef}>
+            <ImportLeads existing={entries} onClose={() => setImporting(false)}
+              onOwnExport={(f) => { setImporting(false); importCsv(f); }}
+              onDone={async (n) => {
+                setImporting(false);
+                const r = await api<{ entries: PipelineEntry[] }>("/v1/pipeline").catch(() => null);
+                if (r) setEntries(r.entries);
+                setSource("📄 Imported");
+                setInfo(`Imported ${n} lead${n === 1 ? "" : "s"}. Showing your imported leads: plan a route or Plan my day to start knocking.`);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }} />
+            </div>
+          )}
           {!entries.length && <div className="notice info">No saved leads yet. Tick leads on Trigger Leads or Discover and click “Add to pipeline”, or import a CSV.</div>}
           {entries.length > 0 && !shown.length && <div className="notice info">Nothing here. {filter === CALL_LIST ? "No follow-ups are due." : ""} {(filter !== "All" || source !== "All") && <button className="small ghost" onClick={() => { setFilter("All"); setSource("All"); }}>Show all</button>}</div>}
           <div className="pipeline-grid">
