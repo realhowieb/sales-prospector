@@ -62,6 +62,7 @@ class AccountTests(unittest.TestCase):
             deleted.append((url.rsplit("/", 1)[-1], (kw.get("params") or {})))
             return resp(200)
         with mock.patch.object(account.requests, "get", side_effect=get), \
+                mock.patch.object(account.requests, "post", return_value=resp(200, [])), \
                 mock.patch.object(account.requests, "delete", side_effect=delete):
             out = account.delete(SETTINGS, self.user, "sub_1")
         names = [n for n, _ in deleted]
@@ -69,8 +70,33 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(names[1], "crew_teams")            # then the free team they managed
         self.assertIn("pipeline_entries", names)
         self.assertIn("payday_sales", names)
+        self.assertIn("littlespark_items", names)
         self.assertEqual(names[-1], "u1")                   # the account itself last
         self.assertEqual(out, {"deleted": True, "subscription_cancelled": True, "teams_deleted": 1})
+
+    def test_delete_removes_littlespark_pictures(self):
+        pages = [resp(200, [{"name": "a" * 64 + ".png", "id": "o1"}, {"name": "b" * 64 + ".jpg", "id": "o2"}]), resp(200, [])]
+        removed = []
+        def delete(url, **kw):
+            if url.endswith("/storage/v1/object/littlespark"):
+                removed.extend(kw["json"]["prefixes"])
+            return resp(200)
+        with mock.patch.object(account.requests, "get", return_value=resp(200, [])), \
+                mock.patch.object(account.requests, "post", side_effect=pages) as p, \
+                mock.patch.object(account.requests, "delete", side_effect=delete) as d:
+            account.delete(SETTINGS, self.user)
+        self.assertEqual(p.call_args.kwargs["json"]["prefix"], "u1")      # only this person's folder
+        self.assertEqual(removed, ["u1/" + "a" * 64 + ".png", "u1/" + "b" * 64 + ".jpg"])
+        self.assertTrue(d.call_args.args[0].endswith("/auth/v1/admin/users/u1"))  # the account goes after its pictures
+
+    def test_picture_cleanup_failure_keeps_the_account(self):
+        with mock.patch.object(account.requests, "get", return_value=resp(200, [])), \
+                mock.patch.object(account.requests, "post", return_value=resp(500, text="boom")), \
+                mock.patch.object(account.requests, "delete", return_value=resp(200)) as d:
+            with self.assertRaises(HTTPException) as e:
+                account.delete(SETTINGS, self.user)
+        self.assertEqual(e.exception.status_code, 502)
+        self.assertFalse(any("/auth/v1/admin/users/" in c.args[0] for c in d.call_args_list))
 
     def test_stripe_failure_deletes_nothing(self):
         def delete(url, **kw):

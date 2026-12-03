@@ -1,6 +1,7 @@
 """The person's own HS Finest data: download it all, or delete the account.
 
-Covers FirstKnock, Payday and Crew (all in this Supabase project). Stock Scanner and TollGuard keep their
+Covers FirstKnock, Payday, Crew and LittleSpark Studio (all in this Supabase project; LittleSpark's
+pictures are in the private "littlespark" Storage bucket under <user id>/). Stock Scanner and TollGuard keep their
 own data. Public marketplace listings a person created are kept (their owner link is cleared when the
 account goes, as the database already does).
 """
@@ -40,7 +41,10 @@ PERSONAL_TABLES = [
     ("crew_members", "user_id"),
     ("shortlist_items", "owner_user_id"),
     ("account_profiles", "user_id"),
+    ("littlespark_items", "user_id"),          # LittleSpark Studio: bookshelf stories and coloring books
+    ("littlespark_usage", "user_id"),          # LittleSpark Studio: pictures made per day
 ]
+LITTLESPARK_BUCKET = "littlespark"
 
 
 def _headers(settings: Settings) -> dict:
@@ -73,8 +77,26 @@ def export(settings: Settings, user: User) -> dict:
             data["crew_teams"] = r.json()
     return {"exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "account": {"id": user.id, "email": user.email, "plan": billing.PLAN_NAME if user.pro else "Free"},
-            "note": "Your FirstKnock, Payday and Crew data. Stock Scanner and TollGuard keep their own data.",
+            "note": "Your FirstKnock, Payday, Crew and LittleSpark data (LittleSpark pictures are linked, not included). "
+                    "Stock Scanner and TollGuard keep their own data.",
             "data": data}
+
+
+def _delete_littlespark_pictures(settings: Settings, user: User, h: dict) -> None:
+    """LittleSpark Studio keeps a signed-in family's pictures in Storage, in a folder named after their id."""
+    base = f"{settings.supabase_url}/storage/v1/object"
+    for _ in range(100):  # up to 1000 a round
+        r = requests.post(f"{base}/list/{LITTLESPARK_BUCKET}", headers=h, json={"prefix": user.id, "limit": 1000, "offset": 0}, timeout=30)
+        if r.status_code in (400, 404) and "not found" in r.text.lower():
+            return  # the bucket isn't set up on this project
+        if r.status_code >= 400:
+            raise HTTPException(502, "Couldn't finish deleting your data (LittleSpark pictures). Try again; nothing else was changed after this step.")
+        names = [o["name"] for o in (r.json() or []) if o.get("id") and o.get("name")]  # folders have no id
+        if not names:
+            return
+        d = requests.delete(f"{base}/{LITTLESPARK_BUCKET}", headers=h, json={"prefixes": [f"{user.id}/{n}" for n in names]}, timeout=30)
+        if d.status_code >= 400:
+            raise HTTPException(502, "Couldn't finish deleting your data (LittleSpark pictures). Try again; nothing else was changed after this step.")
 
 
 def delete(settings: Settings, user: User, subscription_id: str = "") -> dict:
@@ -107,6 +129,7 @@ def delete(settings: Settings, user: User, subscription_id: str = "") -> dict:
         d = requests.delete(f"{settings.supabase_url}/rest/v1/{table}", headers=h, params={col: f"eq.{user.id}"}, timeout=30)
         if d.status_code >= 400 and not _table_missing(d):
             raise HTTPException(502, f"Couldn't finish deleting your data ({table}). Try again; nothing else was changed after this step.")
+    _delete_littlespark_pictures(settings, user, h)
     # 4. The HS Finest account itself (signs them out everywhere).
     a = requests.delete(f"{settings.supabase_url}/auth/v1/admin/users/{user.id}", headers=h, timeout=20)
     if a.status_code >= 400 and a.status_code != 404:

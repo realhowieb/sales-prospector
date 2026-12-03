@@ -77,7 +77,7 @@ export default function YourData() {
         <div className="grow">
           <h3>Delete your account</h3>
           <p className="muted">
-            Deletes this HS Finest account and your FirstKnock, Payday and Crew data for good, and cancels your plan. Stock Scanner and
+            Deletes this HS Finest account and your FirstKnock, Payday, Crew and LittleSpark data for good, and cancels your plan. Stock Scanner and
             TollGuard keep their own data, but you won&apos;t be able to sign in to them with this account.
           </p>
           {confirming && (
