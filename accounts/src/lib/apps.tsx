@@ -1,7 +1,7 @@
 /** The HS Finest apps one account opens, with their icons (the account page and the sign-in page share these). */
 
 export type App = {
-  key: "scanner" | "firstknock" | "payday" | "crew" | "miles" | "referrals" | "booked" | "closer" | "tollguard";
+  key: "scanner" | "firstknock" | "payday" | "crew" | "miles" | "referrals" | "booked" | "closer" | "tollguard" | "littlespark";
   name: string;
   /** The OAuth client's name in Supabase, for apps that connect through the OAuth server. */
   client?: string;
@@ -25,6 +25,8 @@ export const APPS: App[] = [
     href: "https://closer.hsfinest.com", action: "Open Closer" },
   { key: "tollguard", name: "TollGuard", client: "TollGuard", pitch: "The desktop app for drivers and fleets: tolls, tickets and rental charges. Reps can track tolls in Miles instead.",
     href: "/tollguard/", action: "Connect TollGuard" },
+  { key: "littlespark", name: "LittleSpark Studio", client: "LittleSpark Studio", pitch: "Coloring pages, tracing sheets and illustrated bedtime stories for kids, ready to print. Sign in to keep the bookshelf.",
+    href: "https://studio.littlespark.hsfinest.com", action: "Open LittleSpark" },
 ];
 
 export function AppIcon({ app }: { app: App["key"] }) {
@@ -38,6 +40,7 @@ export function AppIcon({ app }: { app: App["key"] }) {
     booked: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /><path d="m9 15 2 2 4-4" /></>,
     closer: <><path d="M4 20h16" /><path d="M5 16c2-1 3-5 5-5s1 4 3 4 2-3 4-3" /><path d="m15 4 5 5-6 6H9v-5z" /></>,
     tollguard: <><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z" /><path d="M9 12l2 2 4-4" /></>,
+    littlespark: <><path d="M12 3v4M12 17v4M3 12h4M17 12h4" /><path d="M12 9l1 2 2 1-2 1-1 2-1-2-2-1 2-1z" /></>,
   }[app];
   return (
     <span className={`app-icon ${app}`} aria-hidden="true">

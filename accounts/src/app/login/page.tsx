@@ -12,7 +12,7 @@ import { useSession } from "@/lib/useSession";
 type Mode = "signin" | "signup" | "reset" | "link";
 
 // Which app sent the person here (?app=firstknock), to show it on the left.
-const APP_KEYS: Record<string, App["key"]> = { firstknock: "firstknock", payday: "payday", crew: "crew", miles: "miles", referrals: "firstknock", booked: "firstknock", closer: "closer", tollguard: "tollguard", scanner: "scanner" };
+const APP_KEYS: Record<string, App["key"]> = { firstknock: "firstknock", payday: "payday", crew: "crew", miles: "miles", referrals: "firstknock", booked: "firstknock", closer: "closer", tollguard: "tollguard", scanner: "scanner", littlespark: "littlespark" };
 
 /** Supabase's error messages, in plain words, with what to do next. */
 function friendly(message: string, mode: Mode): { text: string; switchTo?: Mode } {
