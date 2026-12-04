@@ -197,3 +197,23 @@ test("My Pipeline: import a lead list from a photo", async ({ page, context }) =
   expect(calls.filter((c) => c.method === "PUT")[0].body).toMatchObject({ name: "Cal Boba Group LLC", phone: null, note: "Contact: Tirtha Dong",
     address: "108 El Camino Real, San Carlos 94070", category: "Coffee Shops" });
 });
+
+test.describe("phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test("My Pipeline: Import a list opens where you can see it, under a long call list", async ({ page, context }) => {
+    await signIn(context, { pro: true });
+    const today = new Date().toLocaleDateString("en-CA");
+    const entries = Array.from({ length: 12 }, (_, i) => ({ prospect_id: `node/${i}`, name: `Shop ${i}`, category: "Retail", stage: "Contacted",
+      note: "", next_follow_up: today, outcome: "" }));
+    await fakeApi(page, {
+      "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+      "GET /v1/options": () => ({ stages: ["New lead", "Contacted", "Qualified", "Won", "Passed"] }),
+      "GET /v1/pipeline": () => ({ entries }),
+    });
+    await page.goto(`${FIRSTKNOCK}/pipeline/`);
+    const button = page.getByRole("button", { name: "📥 Import a list" });
+    await button.scrollIntoViewIfNeeded();
+    await button.click();
+    await expect(page.getByRole("button", { name: "📄 Choose a CSV file" })).toBeInViewport();
+  });
+});
