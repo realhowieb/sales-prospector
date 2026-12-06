@@ -89,7 +89,8 @@ class TollRouteTests(unittest.TestCase):
         main.app.dependency_overrides.clear()
 
     def test_list_add_and_free_limit(self):
-        with mock.patch.object(t, "list_tolls", return_value=[toll()]):
+        # Pin the server's date too: it ignores a sent date more than a day from its own clock.
+        with mock.patch.object(t, "list_tolls", return_value=[toll()]), mock.patch.object(main, "local_today", return_value=TODAY):
             r = self.client.get("/v1/miles/tolls", params={"today": "2026-11-30"})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["overview"]["due_soon"], 1)

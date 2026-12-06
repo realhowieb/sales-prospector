@@ -12,7 +12,7 @@ from __future__ import annotations
 import secrets
 from datetime import date, timedelta
 
-import requests
+from api import supa_http as requests
 from fastapi import HTTPException
 
 from api.auth import User

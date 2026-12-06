@@ -13,7 +13,7 @@ import calendar
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-import requests
+from api import supa_http as requests
 from fastapi import HTTPException
 
 from api import near

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-import requests
+from api import supa_http as requests
 from fastapi import HTTPException
 
 from api import billing
