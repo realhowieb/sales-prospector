@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import time
 
-import requests
+from api import supa_http as requests
 from fastapi import HTTPException
 
 from api.auth import User

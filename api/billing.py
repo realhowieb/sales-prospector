@@ -18,7 +18,7 @@ import json
 import time
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-import requests
+from api import supa_http as requests
 from fastapi import HTTPException
 
 from api.settings import Settings

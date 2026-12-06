@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import requests
+from api import supa_http as requests
 from fastapi import Depends, Header, HTTPException
 
 from api import billing

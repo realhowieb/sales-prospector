@@ -17,7 +17,7 @@ from email.message import EmailMessage
 from typing import Callable
 from zoneinfo import ZoneInfo
 
-import requests
+from api import supa_http as requests
 from fastapi import HTTPException
 
 import trades

@@ -15,7 +15,7 @@ import secrets
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import requests
+from api import supa_http as requests
 from fastapi import HTTPException
 
 from api import pipeline as pipe

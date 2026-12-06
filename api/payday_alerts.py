@@ -12,7 +12,7 @@ import os
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-import requests
+from api import supa_http as requests
 
 from api import payday
 from api.auth import User

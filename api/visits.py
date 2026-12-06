@@ -9,7 +9,7 @@ from datetime import date, timedelta
 
 import logging
 
-import requests
+from api import supa_http as requests
 
 from api.auth import User
 from api.settings import Settings
