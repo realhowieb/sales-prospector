@@ -81,9 +81,13 @@ class SupaHttpTests(unittest.TestCase):
         self.assertEqual(call.call_count, 1)
 
     def test_supabase_modules_use_the_retrying_client(self):
-        from api import auth, pipeline, spots
-        for module in (auth, pipeline, spots):
-            self.assertIs(module.requests, supa_http)
+        # Read the source rather than import: the smoke job runs without fastapi.
+        from pathlib import Path
+        api_dir = Path(supa_http.__file__).parent
+        for name in ("auth", "pipeline", "spots", "account", "billing", "digest", "miles", "tolls"):
+            source = (api_dir / f"{name}.py").read_text()
+            self.assertIn("from api import supa_http as requests", source, name)
+            self.assertNotIn("\nimport requests\n", source, name)
 
 
 if __name__ == "__main__":
