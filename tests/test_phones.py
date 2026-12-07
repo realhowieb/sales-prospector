@@ -18,7 +18,8 @@ SOL = {"id": "node/9", "name": "Palo Alto Sol", "address": "408 South California
 GELATO = {"id": "import-gelato", "name": "Classico Gelato", "address": "241 Castro St, Mountain View 94041", "city": "Mountain View", "lat": None, "lon": None}
 OSM = [
     {"type": "node", "id": 1, "lat": 37.42695, "lon": -122.14385, "tags": {"name": "Palo Alto Sol", "phone": "+1-650-328-8840",
-                                                                       "addr:housenumber": "408", "addr:street": "South California Avenue"}},
+                                                                       "addr:housenumber": "408", "addr:street": "South California Avenue",
+                                                                       "opening_hours": "Mo-Sa 11:00-21:00"}},
     {"type": "node", "id": 2, "lat": 37.4271, "lon": -122.1441, "tags": {"name": "Sol Nail Spa", "phone": "+1 650 555 0100"}},
 ]
 
@@ -33,17 +34,17 @@ class PhoneTests(unittest.TestCase):
 
     def test_match_osm_needs_name_and_place(self):
         found = ph.match_osm([SOL, {**SOL, "id": "x", "name": "Sunrise Bakery"}], OSM)
-        self.assertEqual(found, {"node/9": {"phone": "(650) 328-8840", "source": "map"}})   # the nail spa nearby isn't Sol
+        self.assertEqual(found, {"node/9": {"phone": "(650) 328-8840", "hours": "Mo-Sa 11:00-21:00", "source": "map"}})   # the nail spa nearby isn't Sol
 
     def test_web_lookup_checks_the_answer(self):
-        text = 'Done. {"results": [{"id": "import-gelato", "phone": "+1 650 969 2900", "source": "classicogelato.com"},' \
+        text = 'Done. {"results": [{"id": "import-gelato", "phone": "+1 650 969 2900", "hours": "Daily 12:00-22:00", "source": "classicogelato.com"},' \
                ' {"id": "made-up", "phone": "650 555 0101", "source": "x"}, {"id": "node/9", "phone": "unknown", "source": ""}]}'
         reply = SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=text)])
         fake = mock.Mock()
         fake.messages.create.return_value = reply
         with mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "k"}), mock.patch("anthropic.Anthropic", return_value=fake):
             out = ph.web_lookup([GELATO, SOL])
-        self.assertEqual(out, {"import-gelato": {"phone": "(650) 969-2900", "source": "web", "where": "classicogelato.com"}})
+        self.assertEqual(out, {"import-gelato": {"phone": "(650) 969-2900", "hours": "Daily 12:00-22:00", "source": "web", "where": "classicogelato.com"}})
         tools = fake.messages.create.call_args.kwargs["tools"]
         self.assertEqual(tools[0]["type"], "web_search_20260209")
 

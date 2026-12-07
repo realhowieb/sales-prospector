@@ -31,6 +31,8 @@ class PlanTests(unittest.TestCase):
         self.assertGreater(s(next_follow_up="2026-12-01"), s(stage="Qualified"))            # due beats cold
         self.assertGreater(s(stage="Qualified"), s())
         self.assertEqual(s(outcome="Not interested"), -100)
+        self.assertLess(s(next_follow_up="2026-11-20", hours_today="closed"), s())                 # closed today: not worth the trip
+        self.assertEqual(rp.priority(lead(1, open_now="Closed for the day"), TODAY)[1], "Closed now: knock another day")
         self.assertGreater(s(outcome="Call: come by", last_contacted="2026-12-01"), s(next_follow_up="2026-12-01"))   # called ahead: they're expecting you
         self.assertEqual(rp.priority(lead(1, outcome="Call: come by", last_contacted="2026-12-01"), TODAY)[1], "Said come by on the phone today")
         self.assertEqual(rp.priority(lead(1, next_follow_up="2026-11-28"), TODAY)[1], "Follow-up 3 days overdue")

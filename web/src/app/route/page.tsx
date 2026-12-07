@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import type { MapPoint } from "@/components/LeadMap";
 import { api, type Booking, type PipelineEntry, type SavedRoute } from "@/lib/api";
+import { hoursFromNote, openState, parseHours } from "@/lib/hours";
 import {
   addressFromNote, googleMapsLinks, located, lookupAddress, miles, orderRoute, routeMiles, splitOutliers, takeRouteStops, whereAmI,
   type Located, type Stop,
@@ -101,6 +102,7 @@ export default function RoutePage() {
             next_follow_up: c.entry?.next_follow_up || null, outcome: c.entry?.outcome || null, call_attempts: c.entry?.call_attempts ?? null,
             last_contacted: c.entry?.last_contacted || null, note: c.entry?.note?.slice(0, 600) || null,
             lat: c.lat ?? null, lon: c.lon ?? null, booking_time: c.booking_time || null,
+            ...(() => { const o = openState(parseHours(hoursFromNote(c.entry?.note))); return o ? { hours_today: o.today, open_now: o.label } : {}; })(),
           })),
         },
       });
@@ -342,6 +344,7 @@ export default function RoutePage() {
               return (
                 <li key={s.id}>
                   <b>{s.name}</b>
+                  {(() => { const o = openState(parseHours(hoursFromNote((s as Candidate).entry?.note))); return o ? <span className={`open-state ${o.kind}`} title={`Today: ${o.today}`}>🕒 {o.label}</span> : null; })()}
                   {why.get(s.id) && <span className={`plan-why ${why.get(s.id)!.tier}`}>{why.get(s.id)!.tier === "must" ? "⏰ " : why.get(s.id)!.tier === "high" ? "⭐ " : ""}{why.get(s.id)!.reason}</span>}
                   <span className="muted">{[s.address, prev && `${miles(prev, s).toFixed(1)} mi`].filter(Boolean).join(" · ")}</span>
                 </li>

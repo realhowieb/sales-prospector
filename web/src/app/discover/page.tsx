@@ -250,7 +250,7 @@ export default function Discover() {
             total={total} limited={limited} details={(r) => <Details r={r} />}
             toPipeline={(r) => ({
               name: String(r.name), category: String(r.category),
-              note: [r.address, r.phone, r.website].filter(Boolean).join(" · "),
+              note: [[r.address, r.phone, r.website].filter(Boolean).join(" · "), r.hours ? `Hours: ${String(r.hours)}` : ""].filter(Boolean).join("\n"),
               address: [r.address, r.city].filter(Boolean).join(", "), phone: String(r.phone || ""),
               lat: Number(r.lat), lon: Number(r.lon),
             })} />

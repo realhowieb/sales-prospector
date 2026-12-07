@@ -250,3 +250,38 @@ test("Call ahead: find missing phones, mark each call, then route the ones worth
   await expect(page.getByText("Pho To Chau").first()).toBeVisible();
   await expect(page.getByText("Classico Gelato")).toHaveCount(0);                       // said no on the phone
 });
+
+test("Call ahead: text or email ahead with your message, and see who's open now", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await page.clock.setFixedTime(new Date(2026, 11, 7, 15, 0));   // Monday 3:00 pm
+  const today = "2026-12-07";
+  const deedee = { prospect_id: "card-1", name: "deedee's", category: "Restaurant", stage: "Contacted", next_follow_up: today, outcome: "",
+    call_attempts: 0, phone: "(408) 261-0568", address: "341 Lafayette St Suite 101, Santa Clara",
+    note: "Email: deedeerestaurant@gmail.com\nHours: Wed–Mon 11:30–2:45, 5:30–8:45; closed Tue" };
+  const copy = { prospect_id: "card-2", name: "Copy•Craft", category: "Print shop", stage: "Contacted", next_follow_up: today, outcome: "",
+    call_attempts: 0, phone: "(408) 555-0101", address: "1 Main St, Santa Clara", note: "Owner is Sam" };
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/routes": () => ({ routes: [] }),
+    "GET /v1/closer-profile": () => ({ profile: { rep_name: "Howie", company: "Acme Security" } }),
+    "GET /v1/pipeline": () => ({ entries: [deedee, copy] }),
+    "POST /v1/phones/lookup": () => ({ found: { "card-2": { phone: "", hours: "Mo-Fr 09:00-18:00", source: "map" } }, not_found: [], untried: [] }),
+    "PUT /v1/pipeline/*": (c) => ({ ...(c.body as object) }),
+  });
+  await page.goto(`${FIRSTKNOCK}/calls/`);
+  const row = page.locator(".call-list li").filter({ hasText: "deedee's" });
+  await expect(row.getByText("🕒 Reopens 5:30pm")).toBeVisible();                       // between lunch and dinner
+  await page.getByLabel(/When you'll be there/).fill("around 5:45");
+  const text = row.getByRole("link", { name: "💬 Text" });
+  const href = decodeURIComponent((await text.getAttribute("href"))!);
+  expect(href).toContain("sms:4082610568?&body=Hi deedee's, this is Howie with Acme Security. I'll be near Lafayette St around 5:45");
+  await expect(row.getByRole("link", { name: "✉️ Email" })).toHaveAttribute("href", /^mailto:deedeerestaurant@gmail\.com\?subject=Stopping%20by%20around%205%3A45/);
+  await text.evaluate((a: HTMLAnchorElement) => a.addEventListener("click", (e) => e.preventDefault()));   // don't leave for Messages
+  await text.click();
+  await expect(row.getByText("✓ Texted ahead")).toBeVisible();
+  expect(calls.filter((c) => c.method === "PUT" && c.path.endsWith("card-1")).at(-1)!.body).toMatchObject({ outcome: "Texted ahead", last_contacted: today });
+  // Copy•Craft has a phone but no hours: the lookup finds them and keeps them on the lead.
+  await page.getByRole("button", { name: "🔎 Find opening hours" }).click();
+  await expect(page.locator(".call-list li").filter({ hasText: "Copy•Craft" }).getByText("🕒 Open · closes 6pm")).toBeVisible();
+  expect(calls.filter((c) => c.method === "PUT" && c.path.endsWith("card-2")).at(-1)!.body).toMatchObject({ note: "Owner is Sam\nHours: Mo-Fr 09:00-18:00" });
+});

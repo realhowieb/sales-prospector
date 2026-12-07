@@ -550,3 +550,8 @@ button.big { font-size: 1.05rem; padding: 12px 18px; }
 .call-btn { justify-self: start; font-size: 1.05rem; }
 .call-btn small { font-weight: 400; opacity: 0.8; }
 .call-outcomes { gap: 6px; }
+.open-state { justify-self: start; font-size: 0.8rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); }
+.open-state.closing, .open-state.later { background: color-mix(in srgb, var(--warn, #e0a03a) 20%, var(--panel)); color: var(--text); }
+.open-state.closed-now, .open-state.closed-today { background: var(--bar); color: var(--muted); }
+.when-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.when-row input { width: 180px; }
