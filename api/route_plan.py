@@ -64,6 +64,8 @@ def priority(c: dict, today: date, start: dict | None = None) -> tuple[int, str]
         score, why = 300 + min(late, 30) * 5, f"Follow-up {late} day{'s' if late != 1 else ''} overdue"
     elif due == today:
         score, why = 280, "Follow-up due today"
+    if "call: come by" in outcome and str(c.get("last_contacted") or "")[:10] == today.isoformat():
+        score, why = max(score, 340), "Said come by on the phone today"
     if "come back" in outcome and (not due or due <= today):
         score, why = max(score, 260), why if score > 260 else "Said come back"
     if pid.startswith("spot-") and c.get("tenant"):

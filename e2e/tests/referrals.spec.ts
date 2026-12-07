@@ -217,3 +217,36 @@ test.describe("phone", () => {
     await expect(page.getByRole("button", { name: "📄 Choose a CSV file" })).toBeInViewport();
   });
 });
+
+test("Call ahead: find missing phones, mark each call, then route the ones worth visiting", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  const today = new Date().toLocaleDateString("en-CA");
+  const entry = (id: string, name: string, o: object = {}) => ({ prospect_id: id, name, category: "Restaurant", stage: "Contacted", note: "keep me",
+    next_follow_up: today, outcome: "", call_attempts: 0, lat: 37.42, lon: -122.14, address: `${id.length} Main St, Palo Alto`, ...o });
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/routes": () => ({ routes: [] }),
+    "GET /v1/pipeline": () => ({ entries: [entry("node/1", "Palo Alto Sol", { phone: "(650) 328-8840" }), entry("node/2", "Classico Gelato"),
+      entry("node/3", "Pho To Chau")] }),
+    "POST /v1/phones/lookup": () => ({ found: { "node/2": { phone: "(650) 969-2900", source: "web", where: "classicogelato.com" } },
+      not_found: ["node/3"], untried: [] }),
+    "PUT /v1/pipeline/*": (c) => ({ ...(c.body as object) }),
+  });
+  await page.goto(`${FIRSTKNOCK}/calls/`);
+  await expect(page.getByText("3 to call")).toBeVisible();
+  await page.getByRole("button", { name: "🔎 Find 2 missing phones" }).click();
+  await expect(page.getByText(/Found 1 number\. 1 not listed anywhere/)).toBeVisible();
+  await expect(page.getByRole("link", { name: /📞 \(650\) 969-2900 · from the web/ })).toHaveAttribute("href", "tel:6509692900");
+  await expect(page.getByText("No listed number: knock cold")).toBeVisible();
+  const saved = calls.find((c) => c.method === "PUT" && c.path.endsWith("node%2F2"))!.body as Record<string, unknown>;
+  expect(saved).toMatchObject({ phone: "(650) 969-2900", note: "keep me" });            // the number is kept on the lead, nothing else lost
+  await page.getByRole("group", { name: "How the call to Palo Alto Sol went" }).getByRole("button", { name: "✅ Come by" }).click();
+  await page.getByRole("group", { name: "How the call to Classico Gelato went" }).getByRole("button", { name: "✕ Not interested" }).click();
+  const logged = calls.filter((c) => c.method === "PUT" && c.path.endsWith("node%2F1")).at(-1)!.body as Record<string, unknown>;
+  expect(logged).toMatchObject({ outcome: "Call: come by", call_attempts: 1, last_contacted: today, note: "keep me" });
+  await page.getByRole("button", { name: "🧭 Route the ones to visit" }).click();
+  await expect(page).toHaveURL(/\/route\/\?from=picked/);
+  await expect(page.getByText("Palo Alto Sol").first()).toBeVisible();
+  await expect(page.getByText("Pho To Chau").first()).toBeVisible();
+  await expect(page.getByText("Classico Gelato")).toHaveCount(0);                       // said no on the phone
+});

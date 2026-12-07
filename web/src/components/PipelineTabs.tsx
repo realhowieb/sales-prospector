@@ -7,6 +7,7 @@ const TABS = [
   { href: "/pipeline/", label: "Leads" },
   { href: "/bookings/", label: "Bookings" },
   { href: "/referrals/", label: "Referrals" },
+  { href: "/calls/", label: "📞 Call ahead" },
 ];
 export const PIPELINE_PATHS = TABS.map((t) => t.href).concat(["/bookings/hours/"]);
 
