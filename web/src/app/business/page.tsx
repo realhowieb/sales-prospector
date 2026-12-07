@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { addToPipeline, api, type PipelineEntry } from "@/lib/api";
 import { recallBusiness, type BusinessSnapshot } from "@/lib/business";
 import { saveRouteStops } from "@/lib/field";
+import { hoursFromNote, openState, parseHours } from "@/lib/hours";
 
 type Activity = { key: string; source: string; title: string; detail?: string; date?: string | null; link?: string };
 type Profile = {
@@ -43,6 +44,8 @@ export default function BusinessPage() {
   const phone = e?.phone || snap?.phone || "";
   const website = snap?.website || "";
   const inPipeline = Boolean(e) || added;
+  const hours = snap?.hours || hoursFromNote(e?.note);
+  const open = openState(parseHours(hours));
 
   async function add() {
     try {
@@ -85,7 +88,7 @@ export default function BusinessPage() {
           <dl className="biz-facts">
             {phone && <><dt>Phone</dt><dd>{phone}</dd></>}
             <dt>Website</dt><dd>{website ? <a href={/^https?:/.test(website) ? website : `https://${website}`} target="_blank" rel="noopener noreferrer">{website.replace(/^https?:\/\//, "")}</a> : snap ? <span className="tag hot">No website</span> : "Not known"}</dd>
-            {snap?.hours && <><dt>Hours</dt><dd>{snap.hours}</dd></>}
+            {hours && <><dt>Hours</dt><dd>{hours}{open && <span className={`open-state ${open.kind}`} style={{ marginLeft: 8 }}>🕒 {open.label}</span>}</dd></>}
             {snap?.independent !== undefined && <><dt>Ownership</dt><dd>{snap.independent ? "Independent" : "Chain or franchise"}</dd></>}
           </dl>
           {(snap?.insight || snap?.opener || snap?.pitch) && (

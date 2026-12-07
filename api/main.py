@@ -613,6 +613,8 @@ class PlanCandidate(BaseModel):
     booking_time: str | None = Field(None, max_length=20)   # "10:30 AM" for a booking today
     tenant: str | None = Field(None, max_length=200)       # a spot where someone's moving in
     lead_score: int | None = Field(None, ge=0, le=100)
+    hours_today: str | None = Field(None, max_length=120)     # "11:30am–2:45pm, 5:30pm–8:45pm" or "closed"
+    open_now: str | None = Field(None, max_length=60)         # "Open · closes 2:45pm", "Reopens 5:30pm", "Closed today"
 
 
 class PlanStart(BaseModel):
@@ -635,6 +637,7 @@ class PhoneLead(BaseModel):
     city: str | None = Field(None, max_length=120)
     lat: float | None = Field(None, ge=-90, le=90)
     lon: float | None = Field(None, ge=-180, le=180)
+    has_phone: bool = False   # only wants its opening hours
 
 
 class PhoneLookupIn(BaseModel):
@@ -649,6 +652,7 @@ def phones_lookup(body: PhoneLookupIn, user: User = Depends(current_user)) -> di
     limits.limit(f"phones:{user.id}", 20, 3600, "That's a lot of lookups for one hour. Try again later.")
     leads = [l.model_dump() for l in body.leads]
     found: dict[str, dict] = {}
+    has_phone = {l.id for l in body.leads if l.has_phone}
     box = phones_mod.bbox_for(leads)
     if box:
         try:
@@ -656,14 +660,15 @@ def phones_lookup(body: PhoneLookupIn, user: User = Depends(current_user)) -> di
             found.update(phones_mod.match_osm(leads, cached(("phones", q), 24 * 3600, lambda: overpass(q))))
         except HTTPException:
             pass   # the map servers are busy: the web step can still help
-    left = [l for l in leads if l["id"] not in found]
+    left = [l for l in leads if not (found.get(l["id"], {}).get("phone") or l["id"] in has_phone)]
     web_tried = 0
     if body.web and left and spots_mod.ai_available():
         web_tried = min(len(left), phones_mod.WEB_BATCH)
         found.update(phones_mod.web_lookup(left))
     # not_found: looked everywhere, no number. untried: the web step's batch was full; ask again for these.
     untried = [l["id"] for l in left[web_tried:]] if web_tried else []
-    return {"found": found, "not_found": [l["id"] for l in leads if l["id"] not in found and l["id"] not in untried],
+    return {"found": found, "not_found": [l["id"] for l in leads if not found.get(l["id"], {}).get("phone") and l["id"] not in has_phone
+                                          and l["id"] not in untried],
             "untried": untried}
 
 

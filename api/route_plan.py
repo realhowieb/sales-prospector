@@ -81,6 +81,9 @@ def priority(c: dict, today: date, start: dict | None = None) -> tuple[int, str]
             why = "Hot lead for your trade"
     if not c.get("last_contacted") and stage == "New lead":
         score += 10
+    if (c.get("hours_today") or "").lower() == "closed" or (c.get("open_now") or "").lower().startswith(("closed today", "closed for the day")):
+        score -= 400   # a wasted trip today, however good the lead: below every open stop
+        why = "Closed now: knock another day"
     if start and _has_point(c):
         score -= min(int(miles(start, c) * 3), 60)   # a little nearer wins a tie; never outweighs a due follow-up
     return score, why
@@ -125,7 +128,8 @@ PLAN_SYSTEM = ("You plan a door-to-door sales rep's day of in-person visits to b
                "put the nearer one (to the previous stop) first, and keep stops in the same town together. Rules: bookings are "
                "fixed appointments, include every one and place it so the rep arrives on time; overdue and due-today follow-ups "
                "and 'come back' doors come before cold new leads; qualified beats contacted beats new; never include anyone "
-               "marked not interested. Use only the ids given. Reasons are short and concrete, for the rep, not for you.")
+               "marked not interested. Respect opening hours: skip a business that's closed today or closed for the day, and order "
+               "the day so each stop is open when the rep gets there (a restaurant is best between lunch and dinner). Use only the ids given. Reasons are short and concrete, for the rep, not for you.")
 
 
 def ai_plan(cands: list[dict], n: int, today: date, now: str, start: dict | None) -> dict | None:
@@ -144,7 +148,8 @@ def ai_plan(cands: list[dict], n: int, today: date, now: str, start: dict | None
                      "address": (c.get("address") or "")[:120], "stage": c.get("stage") or "", "booking_time": c.get("booking_time"),
                      "follow_up": c.get("next_follow_up"), "last_outcome": c.get("outcome") or "", "calls": c.get("call_attempts") or 0,
                      "miles_from_start": round(miles(start, c), 1) if start and _has_point(c) else None,
-                     "note": (c.get("note") or "")[:140], "hint": why, "hint_score": s})
+                     "note": (c.get("note") or "")[:140], "hours_today": c.get("hours_today"), "open_now": c.get("open_now"),
+                     "hint": why, "hint_score": s})
     rows.sort(key=lambda r: -r["hint_score"])
     rows = rows[:MAX_CANDIDATES]
     client = anthropic.Anthropic(timeout=60.0, max_retries=1)

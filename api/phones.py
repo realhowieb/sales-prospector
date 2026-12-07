@@ -1,4 +1,4 @@
-"""Call ahead: find phone numbers for leads that don't have one, so the rep can call before knocking.
+"""Call ahead: find phone numbers (and posted opening hours) for leads, so the rep can call or text before knocking.
 
 Two steps. First the map: OpenStreetMap businesses with a listed phone near the leads, matched by street address
 and name (`match_osm`). Then, for what's still missing and when ANTHROPIC_API_KEY is set, Claude searches the web
@@ -34,7 +34,8 @@ def phone_query(bbox: tuple[float, float, float, float]) -> str:
     s, w, n, e = bbox
     return (f"[out:json][timeout:60][bbox:{s},{w},{n},{e}];\n"
             'nwr["name"]["phone"]; out center tags;\n'
-            'nwr["name"]["contact:phone"]; out center tags;')
+            'nwr["name"]["contact:phone"]; out center tags;\n'
+            'nwr["name"]["opening_hours"]; out center tags;')
 
 
 def bbox_for(leads: list[dict], pad: float = 0.004) -> tuple[float, float, float, float] | None:
@@ -47,15 +48,16 @@ def bbox_for(leads: list[dict], pad: float = 0.004) -> tuple[float, float, float
 
 
 def match_osm(leads: list[dict], elements: list[dict]) -> dict[str, dict]:
-    """{lead id: {phone, source: "map"}} for leads whose business is on the map with a phone."""
+    """{lead id: {phone, hours, source: "map"}} for leads whose business is on the map with a phone or opening hours."""
     listings = []
     for el in elements:
         t = el.get("tags", {})
         phone = tidy_phone(t.get("phone") or t.get("contact:phone"))
+        hours = (t.get("opening_hours") or "").strip()[:160]
         lat = el.get("lat") or (el.get("center") or {}).get("lat")
         lon = el.get("lon") or (el.get("center") or {}).get("lon")
-        if phone and t.get("name"):
-            listings.append({"name": trigger_leads.norm_name(t["name"]), "phone": phone, "lat": lat, "lon": lon,
+        if (phone or hours) and t.get("name"):
+            listings.append({"name": trigger_leads.norm_name(t["name"]), "phone": phone, "hours": hours, "lat": lat, "lon": lon,
                              "addr": trigger_leads.addr_key(" ".join(x for x in (t.get("addr:housenumber"), t.get("addr:street")) if x))})
     out: dict[str, dict] = {}
     for lead in leads:
@@ -72,7 +74,7 @@ def match_osm(leads: list[dict], elements: list[dict]) -> dict[str, dict]:
                 if s > score:
                     best, score = li, s
         if best:
-            out[lead["id"]] = {"phone": best["phone"], "source": "map"}
+            out[lead["id"]] = {"phone": best["phone"], "hours": best["hours"], "source": "map"}
     return out
 
 
@@ -81,7 +83,8 @@ WEB_SYSTEM = ("You find the published phone number of small businesses for a sal
               "listing, or a chamber or city directory, and only when the listing matches the same business at the same "
               "address or city. Never guess or construct a number, and never return a number for a different location or a "
               "similarly named business: leave it empty instead. When you're done, reply with only this JSON and nothing "
-              'else: {"results": [{"id": "<id as given>", "phone": "<number or empty>", "source": "<where you found it>"}]}')
+              'else: {"results": [{"id": "<id as given>", "phone": "<number or empty>", "hours": "<opening hours as posted, short, '
+              'e.g. Mo-Fr 09:00-17:00; Sa 10:00-14:00, or empty>", "source": "<where you found it>"}]}')
 
 
 def _json_from(text: str) -> dict | None:
@@ -127,7 +130,8 @@ def web_lookup(leads: list[dict]) -> dict[str, dict]:
     out = {}
     for r in data.get("results") or []:
         phone = tidy_phone(str(r.get("phone") or ""))
+        hours = str(r.get("hours") or "").strip()[:160]
         rid = str(r.get("id") or "")
-        if phone and rid in wanted:
-            out[rid] = {"phone": phone, "source": "web", "where": str(r.get("source") or "")[:120]}
+        if (phone or hours) and rid in wanted:
+            out[rid] = {"phone": phone, "hours": hours, "source": "web", "where": str(r.get("source") or "")[:120]}
     return out
