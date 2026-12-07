@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { fakeApi, FIRSTKNOCK, REFERRALS, signIn } from "./helpers";
+import { fail, fakeApi, FIRSTKNOCK, PAYDAY, REFERRALS, signIn } from "./helpers";
 
 test("FirstKnock Referrals tab: make a link for a customer, see a friend come in, mark the reward paid", async ({ page, context }) => {
   await signIn(context, { pro: true });
@@ -284,4 +284,45 @@ test("Call ahead: text or email ahead with your message, and see who's open now"
   await page.getByRole("button", { name: "🔎 Find opening hours" }).click();
   await expect(page.locator(".call-list li").filter({ hasText: "Copy•Craft" }).getByText("🕒 Open · closes 6pm")).toBeVisible();
   expect(calls.filter((c) => c.method === "PUT" && c.path.endsWith("card-2")).at(-1)!.body).toMatchObject({ note: "Owner is Sam\nHours: Mo-Fr 09:00-18:00" });
+});
+
+test("Sign-in hiccups: a moment's 503 retries quietly; a real sign-out while loading goes to sign in and back", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  let pipelineCalls = 0;
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => ({ stages: ["New lead", "Contacted", "Qualified", "Won", "Passed"] }),
+    "GET /v1/pipeline": () => (++pipelineCalls === 1 ? fail(503, "Couldn't check your sign-in just now. Try again in a moment.")
+      : { entries: [{ prospect_id: "node/1", name: "Palo Alto Sol", category: "Restaurant", stage: "New lead", note: "", next_follow_up: null, outcome: "" }] }),
+  });
+  await page.goto(`${FIRSTKNOCK}/pipeline/`);
+  await expect(page.getByText("Palo Alto Sol").first()).toBeVisible();          // no error shown: retried
+  expect(pipelineCalls).toBe(2);
+});
+
+test("Sign-in hiccups: really signed out while loading a page goes to HS Finest sign-in, then back", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await page.route("https://accounts.hsfinest.com/**", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<h1>Sign in</h1>" }));
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/payday/*": () => fail(401, "Your session expired. Sign in again."),
+  });
+  await page.goto(`${PAYDAY}/`);
+  await expect(page).toHaveURL(/accounts\.hsfinest\.com\/login\/\?.*next=http%3A%2F%2Flocalhost%3A4402%2F/);
+});
+
+test("Sign-in hiccups: signed out while saving says so (nothing typed is thrown away)", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => ({ stages: ["New lead", "Contacted", "Qualified", "Won", "Passed"] }),
+    "GET /v1/pipeline": () => ({ entries: [] }),
+    "PUT /v1/pipeline/*": () => fail(401, "Your session expired. Sign in again."),
+  });
+  await page.goto(`${FIRSTKNOCK}/pipeline/`);
+  await page.getByRole("button", { name: "＋ Add a lead" }).click();
+  await page.getByLabel("Business", { exact: true }).fill("Palo Alto Sol");
+  await page.getByRole("button", { name: "Save to pipeline" }).click();
+  await expect(page.getByText(/You've been signed out\. Copy anything you typed/)).toBeVisible();
+  await expect(page.getByLabel("Business", { exact: true })).toHaveValue("Palo Alto Sol");   // still there
 });
