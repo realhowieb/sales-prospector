@@ -30,6 +30,7 @@ POST /v1/pipeline-read-card          a business card photo -> lead details (the 
 POST /v1/pipeline-read-list          a photo of a lead list -> the businesses in it (the photo isn't kept)
 POST /v1/route-plan                  Plan my day: the most important stops, in order, with a reason each
 GET  /v1/business                    a business's profile: your history with it and what's happening at its address
+POST /v1/phones/lookup               call ahead: find phone numbers for leads that have none (map, then web)
 GET  /v1/stats?days=28                 the rep's door knocks, answers and wins
 GET/POST /v1/routes · GET/PUT/DELETE /v1/routes/{id} · POST /v1/routes/{id}/visit   saved knock routes
 GET/PUT /v1/digest · POST /v1/digest/test   lead email settings (daily or weekly) / send a test now
@@ -83,6 +84,7 @@ from api import referrals as ref_mod
 from api import booked as booked_mod
 from api import cards as cards_mod
 from api import route_plan
+from api import phones as phones_mod
 from api import closer as closer_mod
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
@@ -624,6 +626,45 @@ class PlanIn(BaseModel):
     candidates: list[PlanCandidate] = Field(..., min_length=1, max_length=400)
     today: date | None = None
     now: str | None = Field(None, max_length=5)   # the rep's local time, "HH:MM"
+
+
+class PhoneLead(BaseModel):
+    id: str = Field(..., max_length=200)
+    name: str = Field("", max_length=200)
+    address: str | None = Field(None, max_length=300)
+    city: str | None = Field(None, max_length=120)
+    lat: float | None = Field(None, ge=-90, le=90)
+    lon: float | None = Field(None, ge=-180, le=180)
+
+
+class PhoneLookupIn(BaseModel):
+    leads: list[PhoneLead] = Field(..., min_length=1, max_length=60)
+    web: bool = True
+
+
+@app.post("/v1/phones/lookup")
+def phones_lookup(body: PhoneLookupIn, user: User = Depends(current_user)) -> dict:
+    """Phone numbers for leads that have none: the map first, then (Sales Pro, AI on) a web search for the rest."""
+    billing.require_pro(user.pro, "Phone lookup")
+    limits.limit(f"phones:{user.id}", 20, 3600, "That's a lot of lookups for one hour. Try again later.")
+    leads = [l.model_dump() for l in body.leads]
+    found: dict[str, dict] = {}
+    box = phones_mod.bbox_for(leads)
+    if box:
+        try:
+            q = phones_mod.phone_query(tuple(round(x, 3) for x in box))
+            found.update(phones_mod.match_osm(leads, cached(("phones", q), 24 * 3600, lambda: overpass(q))))
+        except HTTPException:
+            pass   # the map servers are busy: the web step can still help
+    left = [l for l in leads if l["id"] not in found]
+    web_tried = 0
+    if body.web and left and spots_mod.ai_available():
+        web_tried = min(len(left), phones_mod.WEB_BATCH)
+        found.update(phones_mod.web_lookup(left))
+    # not_found: looked everywhere, no number. untried: the web step's batch was full; ask again for these.
+    untried = [l["id"] for l in left[web_tried:]] if web_tried else []
+    return {"found": found, "not_found": [l["id"] for l in leads if l["id"] not in found and l["id"] not in untried],
+            "untried": untried}
 
 
 @app.post("/v1/route-plan")
