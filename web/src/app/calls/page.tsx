@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import PipelineTabs from "@/components/PipelineTabs";
+import QuickNote from "@/components/QuickNote";
 import { api, ApiError, type PipelineEntry, type SavedRoute, type SavedRouteSummary } from "@/lib/api";
 import { addressFromNote, localDate, saveRouteStops } from "@/lib/field";
 import { hoursFromNote, openState, parseHours } from "@/lib/hours";
@@ -37,6 +38,7 @@ export default function CallAhead() {
   const trade = useTrade();
   const [from, setFrom] = useState<From>("due");
   const [entries, setEntries] = useState<PipelineEntry[] | null>(null);
+  const [noteFor, setNoteFor] = useState<{ id: string; why: string } | null>(null); // quick note after a call that went somewhere
   const [routes, setRoutes] = useState<SavedRouteSummary[]>([]);
   const [routeId, setRouteId] = useState<number | null>(null);
   const [route, setRoute] = useState<SavedRoute | null>(null);
@@ -138,12 +140,26 @@ export default function CallAhead() {
     setEntries((prev) => (prev ?? []).map((x) => (x.prospect_id === e.prospect_id ? { ...x, ...extra, ...(saved ?? {}) } : x)));
   }
 
+  /** The quick note goes on top of the lead's note, with the follow-up date. */
+  async function saveQuickNote(id: string, line: string, followUp: string | null) {
+    const e = (entries ?? []).find((x) => x.prospect_id === id);
+    if (!e) return false;
+    try {
+      await saveEntry(e, { note: (line ? `${line}${e.note ? `\n${e.note}` : ""}` : e.note ?? "").slice(0, 4000), next_follow_up: followUp });
+      return true;
+    } catch (err) {
+      setMsg({ kind: "error", text: (err as Error).message });
+      return false;
+    }
+  }
+
   async function mark(r: Row, o: (typeof OUTCOMES)[number]) {
     setDone((prev) => ({ ...prev, [r.id]: o.id }));
     if (!r.entry) return;
     try {
       await saveEntry(r.entry, { outcome: o.log, call_attempts: (r.entry.call_attempts ?? 0) + 1, last_contacted: today,
         ...(o.id === "later" ? { next_follow_up: (() => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toLocaleDateString("en-CA"); })() } : {}) });
+      if (o.id === "come" || o.id === "later") setNoteFor({ id: r.entry.prospect_id, why: o.log });
     } catch (e) {
       setMsg({ kind: "error", text: (e as Error).message });
     }
@@ -263,6 +279,13 @@ export default function CallAhead() {
           })}
         </ul>
       )}
+      {noteFor && (() => {
+        const e = (entries ?? []).find((x) => x.prospect_id === noteFor.id);
+        return e ? (
+          <QuickNote key={noteFor.id} business={e.name || e.prospect_id} why={noteFor.why} followUp={e.next_follow_up}
+            onSave={(line, follow) => saveQuickNote(noteFor.id, line, follow)} onClose={() => setNoteFor(null)} />
+        ) : null;
+      })()}
     </div>
   );
 }

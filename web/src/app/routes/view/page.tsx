@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { MapPoint } from "@/components/LeadMap";
+import QuickNote from "@/components/QuickNote";
 import { api, type PipelineEntry, type SavedRoute } from "@/lib/api";
 import { googleMapsLinks, miles, orderRoute, routeMiles, visitBody, VISITS, type Visit } from "@/lib/field";
 import { flushOutbox, isOffline, leadsCopy, outbox, queueVisit, routeCopy, saveLeadsCopy, saveRouteCopy } from "@/lib/offline";
@@ -22,6 +23,7 @@ export default function SavedRouteView() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [savedCopy, setSavedCopy] = useState(false); // showing the copy kept on this phone (no signal)
   const [waiting, setWaiting] = useState(0); // door visits queued while offline
+  const [noteFor, setNoteFor] = useState<{ id: string; why: string } | null>(null); // the quick note after someone answered
 
   // Keep a copy of the route on the phone every time it changes, so it opens without signal.
   const show = (r: SavedRoute) => { saveRouteCopy(r); setRoute(r); };
@@ -91,6 +93,7 @@ export default function SavedRouteView() {
       const saved = await api<PipelineEntry>(`/v1/pipeline/${encodeURIComponent(stopId)}`, { method: "PUT", body: lead });
       setLeads((m) => new Map(m).set(stopId, { ...(entry ?? {}), ...saved } as PipelineEntry));
       show(await api<SavedRoute>(`/v1/routes/${id}/visit`, { method: "POST", body: { stop_id: stopId, outcome: v.label } }));
+      if (v.label === "Talked to owner" || v.label === "Come back") setNoteFor({ id: stopId, why: v.label });
     } catch (e) {
       if (isOffline(e) && id) {
         // No signal: keep the visit on the phone and tick the stop now; it's sent when signal returns.
@@ -103,6 +106,22 @@ export default function SavedRouteView() {
       } else setError((e as Error).message);
     } finally {
       setBusy("");
+    }
+  };
+
+  /** The quick note goes on top of the lead's note, with the follow-up date. */
+  const saveQuickNote = async (stopId: string, line: string, followUp: string | null) => {
+    const e = leads.get(stopId);
+    if (!e) return false;
+    const body = { name: e.name, category: e.category ?? "", stage: e.stage, outcome: e.outcome ?? "", next_follow_up: followUp,
+      note: (line ? `${line}${e.note ? `\n${e.note}` : ""}` : e.note ?? "").slice(0, 4000) };
+    try {
+      const saved = await api<PipelineEntry>(`/v1/pipeline/${encodeURIComponent(stopId)}`, { method: "PUT", body });
+      setLeads((m) => new Map(m).set(stopId, { ...e, ...saved }));
+      return true;
+    } catch (err) {
+      setError((err as Error).message);
+      return false;
     }
   };
 
@@ -216,6 +235,11 @@ export default function SavedRouteView() {
           try { await api(`/v1/routes/${id}`, { method: "DELETE" }); location.assign("/routes/"); } catch (e) { setError((e as Error).message); }
         }}>Delete route</button>
       </div>
+      {noteFor && leads.get(noteFor.id) && (
+        <QuickNote key={noteFor.id} business={leads.get(noteFor.id)!.name || noteFor.id} why={noteFor.why}
+          followUp={leads.get(noteFor.id)!.next_follow_up} onSave={(line, follow) => saveQuickNote(noteFor.id, line, follow)}
+          onClose={() => setNoteFor(null)} />
+      )}
     </div>
   );
 }

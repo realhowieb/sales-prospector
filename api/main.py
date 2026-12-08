@@ -31,6 +31,7 @@ POST /v1/pipeline-read-list          a photo of a lead list -> the businesses in
 POST /v1/route-plan                  Plan my day: the most important stops, in order, with a reason each
 GET  /v1/business                    a business's profile: your history with it and what's happening at its address
 POST /v1/phones/lookup               call ahead: find phone numbers for leads that have none (map, then web)
+POST /v1/notes/tidy                  quick note: what the rep said after a door or call -> a clean note and follow-up
 GET  /v1/stats?days=28                 the rep's door knocks, answers and wins
 GET/POST /v1/routes · GET/PUT/DELETE /v1/routes/{id} · POST /v1/routes/{id}/visit   saved knock routes
 GET/PUT /v1/digest · POST /v1/digest/test   lead email settings (daily or weekly) / send a test now
@@ -83,6 +84,7 @@ from api import tolls as tolls_mod
 from api import referrals as ref_mod
 from api import booked as booked_mod
 from api import cards as cards_mod
+from api import notes as notes_mod
 from api import route_plan
 from api import phones as phones_mod
 from api import closer as closer_mod
@@ -703,6 +705,27 @@ def pipeline_read_list(body: SignPhoto, user: User = Depends(current_user)) -> d
     if not rows:
         raise HTTPException(422, "Couldn't read a list of businesses in that photo. Try a straighter, closer shot, or import a CSV file.")
     return {"rows": rows}
+
+
+class NoteIn(BaseModel):
+    text: str = Field(..., min_length=3, max_length=4000)
+    business: str = Field("", max_length=200)
+    today: date | None = None  # the rep's own date (time zones)
+    known: dict[str, str] = Field(default_factory=dict)
+
+
+@app.post("/v1/notes/tidy")
+def notes_tidy(body: NoteIn, user: User = Depends(current_user)) -> dict:
+    """Turn what the rep said after a visit or call into a clean note, who to ask for, and the follow-up date."""
+    if not spots_mod.ai_available():
+        raise HTTPException(503, "Writing notes isn't turned on for this server. Fill in the boxes instead.")
+    limits.limit(f"note:{user.id}", 120, 3600, "That's a lot of notes for one hour. Fill in the boxes, or try again later.")
+    today = body.today if body.today and abs((body.today - date.today()).days) <= 1 else date.today()
+    known = {k: str(v)[:120] for k, v in body.known.items()}
+    out = notes_mod.tidy(body.text.strip(), body.business.strip(), today, known)
+    if not out:
+        raise HTTPException(422, "Couldn't make a note from that. Try saying it again, or fill in the boxes.")
+    return out
 
 
 @app.post("/v1/pipeline-read-card")

@@ -96,6 +96,66 @@ test("Saved route: check off a stop logs the visit on the lead and ticks the sto
   expect(put.path).toBe("/v1/pipeline/node%2F101");
   expect(put.body).toMatchObject({ outcome: "Talked to owner", stage: "Contacted" });
   expect(calls.find((c) => c.path === "/v1/routes/7/visit")!.body).toEqual({ stop_id: "node/101", outcome: "Talked to owner" });
+  await expect(page.getByRole("dialog", { name: "Quick note for KY's Auto Repair" })).toBeVisible();   // someone answered: jot it down
+  await page.getByRole("dialog").getByRole("button", { name: "Not now" }).first().click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("Saved route: after talking to the owner, hold 🎤 and say it; the AI writes the note and sets the follow-up", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  // The phone's speech-to-text, faked: says one sentence while the button is held, stops when it's let go.
+  await context.addInitScript(() => {
+    class FakeRecognition {
+      continuous = false; interimResults = false; lang = "";
+      onresult: ((e: unknown) => void) | null = null; onend: (() => void) | null = null; onerror: ((e: unknown) => void) | null = null;
+      start() {
+        setTimeout(() => this.onresult?.({ resultIndex: 0, results: [Object.assign([{ transcript: "talked to Ken the owner they use Square come back next Tuesday with pricing" }], { isFinal: true })] }), 30);
+      }
+      stop() { setTimeout(() => this.onend?.(), 10); }
+      abort() {}
+    }
+    Object.assign(window, { SpeechRecognition: FakeRecognition, webkitSpeechRecognition: FakeRecognition });
+  });
+  const today = new Date().toLocaleDateString("en-CA");
+  const d = new Date(); d.setDate(d.getDate() + 7);
+  const nextWeek = d.toLocaleDateString("en-CA");
+  const route = {
+    id: 7, name: "Sat · Redwood City", start: null, visits: {} as Record<string, { outcome: string; at: string }>,
+    stops: PROSPECTS.map((p) => ({ id: p.id, name: p.name, address: p.address, lat: p.lat, lon: p.lon })),
+  };
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/routes/7": () => route,
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+    "PUT /v1/pipeline/*": (c) => ({ prospect_id: decodeURIComponent(c.path.split("/").pop()!), ...(c.body as object) }),
+    "POST /v1/routes/7/visit": (c) => {
+      const b = c.body as { stop_id: string; outcome: string };
+      route.visits[b.stop_id] = { outcome: b.outcome, at: new Date().toISOString() };
+      return route;
+    },
+    "POST /v1/notes/tidy": () => ({ ask_for: "Ken, owner", best_time: "", using_now: "Square", next_step: "Bring pricing",
+      follow_up: nextWeek, note: "Open to a look at pricing." }),
+  });
+  await page.route("**/tile.openstreetmap.org/**", (r) => r.abort());
+  await page.goto(`${FIRSTKNOCK}/routes/view/?id=7`);
+  await page.getByRole("group", { name: "Log a visit at KY's Auto Repair" }).getByRole("button", { name: "Talked to owner" }).click();
+  const sheet = page.getByRole("dialog", { name: "Quick note for KY's Auto Repair" });
+  const mic = sheet.getByRole("button", { name: /Hold and say what happened/ });
+  await mic.hover();
+  await page.mouse.down();
+  await expect(sheet.getByRole("button", { name: /Listening/ })).toBeVisible();
+  await expect(sheet.getByRole("textbox", { name: /What you said/ })).toHaveValue(/talked to Ken the owner/);
+  await page.mouse.up();
+  await expect(sheet.getByRole("textbox", { name: "Ask for" })).toHaveValue("Ken, owner");     // written up as soon as they let go
+  await expect(sheet.getByRole("textbox", { name: "Using now" })).toHaveValue("Square");
+  await expect(sheet.getByLabel("Follow up on")).toHaveValue(nextWeek);
+  const asked = calls.find((c) => c.path === "/v1/notes/tidy")!.body as Record<string, unknown>;
+  expect(asked).toMatchObject({ business: "KY's Auto Repair", today, text: expect.stringContaining("come back next Tuesday") });
+  await sheet.getByRole("button", { name: "Save note" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const saved = calls.filter((c) => c.method === "PUT").at(-1)!.body as Record<string, string>;
+  expect(saved.next_follow_up).toBe(nextWeek);
+  expect(saved.note).toMatch(new RegExp(`^${today} · Note: Open to a look at pricing\\. · Ask for: Ken, owner · Uses: Square · Next: Bring pricing\n${today} · Visit: Talked to owner`));
 });
 
 test("An expired sign-in is renewed and the request retried, not shown as an error", async ({ page, context }) => {
