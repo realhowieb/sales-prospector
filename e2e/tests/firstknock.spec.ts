@@ -507,3 +507,18 @@ test("Business profile: open one from Discover and see what's known, your histor
   await page.getByRole("button", { name: "＋ Add to pipeline" }).click();
   await expect(page.getByRole("link", { name: "✓ In your pipeline" })).toBeVisible();
 });
+
+test("Discover: when the map servers are busy, older results show with a note instead of an error", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  const threeHoursAgo = new Date(Date.now() - 3 * 3600_000).toISOString();
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => OPTIONS,
+    "GET /v1/discover": () => ({ area: "Peninsula, CA", count: PROSPECTS.length, prospects: PROSPECTS, limited: false, stale_since: threeHoursAgo }),
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+  });
+  await page.goto(`${FIRSTKNOCK}/discover/`);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText("KY's Auto Repair")).toBeVisible();
+  await expect(page.getByText(/map servers are busy right now, so these are the results from 3 hours ago/)).toBeVisible();
+});
