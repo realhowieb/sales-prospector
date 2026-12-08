@@ -218,6 +218,37 @@ test.describe("phone", () => {
   });
 });
 
+test("My Pipeline: find missing addresses from the note, the map position, then the web", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await page.route("https://nominatim.openstreetmap.org/**", (r) => r.fulfill({ status: 200, contentType: "application/json",
+    body: JSON.stringify({ address: { house_number: "200", road: "Hamilton Avenue", city: "Palo Alto" } }) }));
+  const entry = (id: string, name: string, o: object = {}) => ({ prospect_id: id, name, category: "Restaurant", stage: "Contacted", note: "",
+    next_follow_up: null, outcome: "", city: "Palo Alto", address: "", ...o });
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => ({ stages: ["New lead", "Contacted", "Qualified", "Won", "Passed"] }),
+    "GET /v1/pipeline": () => ({ entries: [
+      entry("card-1", "Palo Alto Sol", { note: "met owner · 408 California Ave, Palo Alto" }),
+      entry("node/2", "Classico Gelato", { lat: 37.44, lon: -122.16 }),
+      entry("card-3", "Pho To Chau"),
+      entry("card-4", "Done Deal", { stage: "Won" }),
+    ] }),
+    "POST /v1/phones/lookup": () => ({ found: { "card-3": { phone: "(650) 555-0101", address: "853 Villa St, Mountain View", source: "web" } },
+      not_found: [], untried: [] }),
+    "PUT /v1/pipeline/*": (c) => ({ ...(c.body as object) }),
+  });
+  await page.goto(`${FIRSTKNOCK}/pipeline/`);
+  await page.getByRole("button", { name: "📍 Find 3 missing addresses" }).click();
+  await expect(page.getByText("Filled in 3 addresses.")).toBeVisible({ timeout: 15000 });
+  const put = (id: string) => calls.filter((c) => c.method === "PUT" && c.path.endsWith(encodeURIComponent(id))).at(-1)!.body as Record<string, unknown>;
+  expect(put("card-1")).toMatchObject({ address: "408 California Ave, Palo Alto" });
+  expect(put("node/2").address).toContain("200 Hamilton Avenue");
+  expect(put("card-3")).toMatchObject({ address: "853 Villa St, Mountain View", phone: "(650) 555-0101" });
+  const ask = calls.find((c) => c.path.includes("phones/lookup"))!.body as { leads: Array<Record<string, unknown>> };
+  expect(ask.leads.map((l) => l.id)).toEqual(["card-3"]);                               // only the one the free ways couldn't fill
+  expect(ask.leads[0]).toMatchObject({ need_address: true });
+});
+
 test("Call ahead: find missing phones, mark each call, then route the ones worth visiting", async ({ page, context }) => {
   await signIn(context, { pro: true });
   const today = new Date().toLocaleDateString("en-CA");

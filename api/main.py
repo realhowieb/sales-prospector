@@ -638,6 +638,9 @@ class PhoneLead(BaseModel):
     lat: float | None = Field(None, ge=-90, le=90)
     lon: float | None = Field(None, ge=-180, le=180)
     has_phone: bool = False   # only wants its opening hours
+    need_address: bool = False   # has no street address yet: find one
+    phone: str | None = Field(None, max_length=60)   # helps the web search match the right business
+    hint: str | None = Field(None, max_length=300)   # what else is known (type of business, note), same reason
 
 
 class PhoneLookupIn(BaseModel):
@@ -660,15 +663,19 @@ def phones_lookup(body: PhoneLookupIn, user: User = Depends(current_user)) -> di
             found.update(phones_mod.match_osm(leads, cached(("phones", q), 24 * 3600, lambda: overpass(q))))
         except HTTPException:
             pass   # the map servers are busy: the web step can still help
-    left = [l for l in leads if not (found.get(l["id"], {}).get("phone") or l["id"] in has_phone)]
+    def wants(l: dict) -> bool:   # still missing something it asked for
+        f = found.get(l["id"], {})
+        return (l["id"] not in has_phone and not f.get("phone")) or (l.get("need_address") and not f.get("address"))
+
+    left = [l for l in leads if wants(l)]
     web_tried = 0
     if body.web and left and spots_mod.ai_available():
         web_tried = min(len(left), phones_mod.WEB_BATCH)
-        found.update(phones_mod.web_lookup(left))
+        for k, v in phones_mod.web_lookup(left).items():   # keep what the map found; the web fills the gaps
+            found[k] = {**v, **{x: y for x, y in found.get(k, {}).items() if y}}
     # not_found: looked everywhere, no number. untried: the web step's batch was full; ask again for these.
     untried = [l["id"] for l in left[web_tried:]] if web_tried else []
-    return {"found": found, "not_found": [l["id"] for l in leads if not found.get(l["id"], {}).get("phone") and l["id"] not in has_phone
-                                          and l["id"] not in untried],
+    return {"found": found, "not_found": [l["id"] for l in leads if wants(l) and l["id"] not in untried],
             "untried": untried}
 
 
