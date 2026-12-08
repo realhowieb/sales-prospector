@@ -1,4 +1,4 @@
-import { supabase } from "./supabase";
+import { accountsLoginUrl, ssoEnabled, supabase } from "./supabase";
 
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
@@ -34,11 +34,24 @@ export async function api<T>(path: string, opts: { method?: string; query?: Reco
   } catch {
     throw new ApiError(0, "Couldn't reach the Miles server. Check your connection and try again.");
   }
-  if (res.status === 401 && !opts.retried) {
-    // The saved sign-in expired just before this request: renew it once and try again, instead of
-    // showing "Your session expired" while a fresh sign-in is a moment away.
+  if (res.status === 401 && token && !opts.retried) {
+    // The saved sign-in expired, or another HS Finest app renewed it a moment ago (they share one sign-in):
+    // renew it, or pick up the newer one from the shared cookie, and try again.
     const { data: fresh } = await supabase.auth.refreshSession();
-    if (fresh.session) return api<T>(path, { ...opts, retried: true });
+    const next = fresh.session?.access_token || (await supabase.auth.getSession()).data.session?.access_token;
+    if (next && next !== token) return api<T>(path, { ...opts, retried: true });
+    // Really signed out. Just loading a page: go sign in and come straight back. Saving something: say so,
+    // so whatever was typed isn't thrown away by a reload.
+    if ((opts.method ?? "GET") === "GET" && ssoEnabled && typeof location !== "undefined") {
+      location.assign(accountsLoginUrl(location.href));
+      return new Promise<T>(() => {});
+    }
+    throw new ApiError(401, "You've been signed out. Copy anything you typed, then reload the page to sign in again.");
+  }
+  if (res.status === 503 && (opts.method ?? "GET") === "GET" && !opts.retried) {
+    // The server couldn't check the sign-in for a moment (or is restarting): one quiet retry.
+    await new Promise((r) => setTimeout(r, 1500));
+    return api<T>(path, { ...opts, retried: true });
   }
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
