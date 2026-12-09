@@ -19,6 +19,15 @@ from api import near
 log = logging.getLogger("phones")
 
 WEB_BATCH = 10   # leads per web lookup
+ADDRESS_RE = re.compile(r"^\d+[A-Za-z]?\s+\S.*[A-Za-z]")
+
+
+def tidy_address(raw: str | None) -> str:
+    """A street address that starts with a street number ("341 Lafayette St Ste 101, Santa Clara, CA 95050"); else ''."""
+    a = " ".join((raw or "").split())[:200]
+    return a if ADDRESS_RE.match(a) else ""
+
+
 PHONE_RE = re.compile(r"^\+?1?[\s.\-]*\(?(\d{3})\)?[\s.\-]*(\d{3})[\s.\-]*(\d{4})$")
 
 
@@ -57,7 +66,10 @@ def match_osm(leads: list[dict], elements: list[dict]) -> dict[str, dict]:
         lat = el.get("lat") or (el.get("center") or {}).get("lat")
         lon = el.get("lon") or (el.get("center") or {}).get("lon")
         if (phone or hours) and t.get("name"):
+            street = " ".join(x for x in (t.get("addr:housenumber"), t.get("addr:street")) if x)
+            place = ", ".join(x for x in (street, t.get("addr:city"), " ".join(x for x in (t.get("addr:state"), t.get("addr:postcode")) if x)) if x)
             listings.append({"name": trigger_leads.norm_name(t["name"]), "phone": phone, "hours": hours, "lat": lat, "lon": lon,
+                             "address": tidy_address(place),
                              "addr": trigger_leads.addr_key(" ".join(x for x in (t.get("addr:housenumber"), t.get("addr:street")) if x))})
     out: dict[str, dict] = {}
     for lead in leads:
@@ -74,17 +86,21 @@ def match_osm(leads: list[dict], elements: list[dict]) -> dict[str, dict]:
                 if s > score:
                     best, score = li, s
         if best:
-            out[lead["id"]] = {"phone": best["phone"], "hours": best["hours"], "source": "map"}
+            out[lead["id"]] = {"phone": best["phone"], "hours": best["hours"], "address": best["address"], "source": "map"}
     return out
 
 
-WEB_SYSTEM = ("You find the published phone number of small businesses for a sales rep who wants to call before visiting. "
+WEB_SYSTEM = ("You find the published phone number and street address of small businesses for a sales rep who wants to call "
+              "before visiting. "
               "For each business, search the web and use its own phone number as listed on its website, its Google or Yelp "
               "listing, or a chamber or city directory, and only when the listing matches the same business at the same "
               "address or city. Never guess or construct a number, and never return a number for a different location or a "
-              "similarly named business: leave it empty instead. When you're done, reply with only this JSON and nothing "
-              'else: {"results": [{"id": "<id as given>", "phone": "<number or empty>", "hours": "<opening hours as posted, short, '
-              'e.g. Mo-Fr 09:00-17:00; Sa 10:00-14:00, or empty>", "source": "<where you found it>"}]}')
+              "similarly named business: leave it empty instead. The same goes for the street address: the business's own, "
+              "with the street number and any suite, city, state and ZIP; when the city or phone given doesn't match, leave "
+              "it empty. When you're done, reply with only this JSON and nothing else: "
+              '{"results": [{"id": "<id as given>", "phone": "<number or empty>", "address": "<street address or empty>", '
+              '"hours": "<opening hours as posted, short, e.g. Mo-Fr 09:00-17:00; Sa 10:00-14:00, or empty>", '
+              '"source": "<where you found it>"}]}')
 
 
 def _json_from(text: str) -> dict | None:
@@ -106,8 +122,9 @@ def web_lookup(leads: list[dict]) -> dict[str, dict]:
     except ImportError:
         return {}
     batch = leads[:WEB_BATCH]
-    ask = [{"id": l["id"], "business": l.get("name") or "", "address": l.get("address") or "", "city": l.get("city") or ""} for l in batch]
-    messages = [{"role": "user", "content": "Find the phone number for each of these businesses:\n" + json.dumps(ask)}]
+    ask = [{"id": l["id"], "business": l.get("name") or "", "address": l.get("address") or "", "city": l.get("city") or "",
+            "phone": l.get("phone") or "", "known": (l.get("hint") or "")[:200]} for l in batch]
+    messages = [{"role": "user", "content": "Find the phone number and street address of each of these businesses:\n" + json.dumps(ask)}]
     client = anthropic.Anthropic(timeout=120.0, max_retries=1)
     response = None
     try:
@@ -131,7 +148,8 @@ def web_lookup(leads: list[dict]) -> dict[str, dict]:
     for r in data.get("results") or []:
         phone = tidy_phone(str(r.get("phone") or ""))
         hours = str(r.get("hours") or "").strip()[:160]
+        address = tidy_address(str(r.get("address") or ""))
         rid = str(r.get("id") or "")
-        if (phone or hours) and rid in wanted:
-            out[rid] = {"phone": phone, "hours": hours, "source": "web", "where": str(r.get("source") or "")[:120]}
+        if (phone or hours or address) and rid in wanted:
+            out[rid] = {"phone": phone, "hours": hours, "address": address, "source": "web", "where": str(r.get("source") or "")[:120]}
     return out

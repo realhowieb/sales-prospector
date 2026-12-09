@@ -6,9 +6,9 @@ import AddLead from "@/components/AddLead";
 import ImportLeads from "@/components/ImportLeads";
 import PipelineTabs from "@/components/PipelineTabs";
 import QuickNote from "@/components/QuickNote";
-import { api, downloadCsv, parseCsv, toCsv, type Options, type PipelineEntry } from "@/lib/api";
+import { api, ApiError, downloadCsv, parseCsv, toCsv, type Options, type PipelineEntry } from "@/lib/api";
 import { PAYDAY_URL } from "@/lib/planData";
-import { addressFromNote, buildIcs, downloadFile, localDate, visitFields, VISITS } from "@/lib/field";
+import { addressAt, addressFromNote, buildIcs, downloadFile, localDate, visitFields, VISITS } from "@/lib/field";
 
 const CALL_LIST = "Call list";
 const EXPORT_COLS = ["name", "category", "stage", "next_follow_up", "last_contacted", "call_attempts", "outcome",
@@ -66,6 +66,8 @@ export default function Pipeline() {
 
   const isDue = (e: PipelineEntry) => Boolean(e.next_follow_up && e.next_follow_up <= today);
   const due = (entries ?? []).filter(isDue);
+  const open = (e: PipelineEntry) => e.stage !== "Won" && e.stage !== "Passed";
+  const noAddress = (entries ?? []).filter((e) => !e.address && open(e) && !e.prospect_id.startsWith("news-"));
   const overdue = due.filter((e) => e.next_follow_up! < today);
   const sources = [...new Set([...(entries ?? []).map((e) => sourceOf(e.prospect_id)), ...(source !== "All" ? [source] : [])])].sort();
 
@@ -79,6 +81,51 @@ export default function Pipeline() {
         || (order.get(a.stage) ?? 99) - (order.get(b.stage) ?? 99));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entries, filter, source, stages, today]);
+
+  /**
+   * Fill in street addresses that are missing, so every lead can be routed and planned: first the free ways (an
+   * address already in the note, or the lead's map position turned back into a street), then the lookup (the map,
+   * then a web search; Sales Pro) for the rest, 30 at a time.
+   */
+  async function findAddresses() {
+    const missing = noAddress;
+    let filled = 0, notFound = 0, more = 0;
+    const done = new Set<string>();
+    setError("");
+    for (const [i, e] of missing.entries()) {
+      const inNote = addressFromNote(e.note || "");
+      if (inNote) { if (await save(e, { address: inNote.slice(0, 300) })) { filled++; done.add(e.prospect_id); } continue; }
+      if (e.lat != null && e.lon != null) {
+        setInfo(`Finding addresses… ${i + 1} of ${missing.length}`);
+        const at = await addressAt(e.lat, e.lon);
+        const full = [at.address, at.city].filter(Boolean).join(", ");
+        if (at.address && (await save(e, { address: full }))) { filled++; done.add(e.prospect_id); continue; }
+      }
+    }
+    const rest = missing.filter((e) => !done.has(e.prospect_id)).slice(0, 30);
+    if (rest.length) {
+      setInfo(`Looking up ${rest.length} address${rest.length === 1 ? "" : "es"} on the map and the web… (up to a minute)`);
+      try {
+        const r = await api<{ found: Record<string, { address?: string; phone?: string }>; not_found: string[]; untried: string[] }>("/v1/phones/lookup", {
+          method: "POST",
+          body: { leads: rest.map((e) => ({ id: e.prospect_id, name: e.name, city: null, phone: e.phone || null, has_phone: true, need_address: true,
+            hint: [e.category, (e.note || "").slice(0, 160)].filter(Boolean).join(" · ") })) },
+        });
+        for (const e of rest) {
+          const f = r.found[e.prospect_id];
+          if (f?.address && (await save(e, { address: f.address, ...(f.phone && !e.phone ? { phone: f.phone } : {}) }))) filled++;
+        }
+        notFound = r.not_found.length;
+        more = r.untried.length;
+      } catch (err) {
+        const pro = err instanceof ApiError && err.status === 402;
+        setInfo("");
+        setError(pro ? `Filled in ${filled}. Looking up the rest is part of HS Finest Sales Pro.` : (err as Error).message);
+        return;
+      }
+    }
+    setInfo(`Filled in ${filled} address${filled === 1 ? "" : "es"}.${notFound ? ` ${notFound} couldn't be found: add those by hand.` : ""}${more ? ` ${more} more to look up: tap again.` : ""}`);
+  }
 
   async function save(entry: PipelineEntry, extra: Partial<PipelineEntry> = {}, knock?: ReturnType<typeof visitFields>): Promise<boolean> {
     const next = { ...entry, ...extra };
@@ -281,6 +328,10 @@ export default function Pipeline() {
             <button className="ghost" disabled={!entries.length} onClick={exportCalendar}
               title="Download your follow-up dates for Google, Apple or Outlook Calendar">📅 Add to calendar</button>
             <button className="ghost" onClick={() => setImporting((x) => !x)}>📥 Import a list</button>
+            {noAddress.length > 0 && (
+              <button className="ghost" disabled={Boolean(saving) || info.startsWith("Finding") || info.startsWith("Looking")} onClick={findAddresses}
+                title="Fill in street addresses so these leads can be routed">📍 Find {noAddress.length} missing address{noAddress.length === 1 ? "" : "es"}</button>
+            )}
             <button className="ghost" disabled={!entries.length}
               onClick={() => downloadCsv("pipeline.csv", toCsv(entries as unknown as Record<string, unknown>[], EXPORT_COLS))}>
               Download CSV

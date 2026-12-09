@@ -23,7 +23,7 @@ export type FeedItem = {
   ask_for: string; contractor: string; value: number | null; phone: string; detail: string; category: string; link: string;
   pitch: string; opener: string; note: string; score: number; lat?: number | null; lon?: number | null; status?: string;
 };
-type FeedResponse = { items: FeedItem[]; count: number; limited: boolean; covered: string[] | null };
+type FeedResponse = { items: FeedItem[]; count: number; limited: boolean; covered: string[] | null; stale_since?: string | null };
 
 const SOURCES: { id: Source; label: string }[] = [
   { id: "permits", label: "Permits" }, { id: "licenses", label: "Liquor licenses" }, { id: "news", label: "News" }, { id: "map", label: "New on the map" },
@@ -81,6 +81,16 @@ function Stage({ step }: { step: number | null }) {
   );
 }
 
+/** "3 hours ago" / "yesterday" for when older map results were fetched. */
+function ago(iso: string): string {
+  const mins = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 60) return `${mins} minute${mins === 1 ? "" : "s"} ago`;
+  const h = Math.round(mins / 60);
+  if (h < 24) return `${h} hour${h === 1 ? "" : "s"} ago`;
+  const d = Math.round(h / 24);
+  return d === 1 ? "yesterday" : `${d} days ago`;
+}
+
 export default function Today() {
   const trade = useTrade();
   const { pro } = usePlan();
@@ -110,6 +120,7 @@ export default function Today() {
   const run = useRef(0);
   const session = useSession();
   const [firstRun, setFirstRun] = useState(false);
+  const [mapStale, setMapStale] = useState<string | null>(null);
   const [howMany, setHowMany] = useState(15);   // stops for "Route the closest", remembered on this phone
 
   // Same territory as Trigger Leads; what was on screen last time, for the "New" badges.
@@ -168,6 +179,7 @@ export default function Today() {
           got.push(...r.items);
           setItems((prev) => ({ ...prev, [s.id]: r.items }));
           if (r.limited) setLimited(true);
+          if (s.id === "map") setMapStale(r.stale_since ?? null);
           if (s.id === "permits") setCovered(r.covered);
         })
         .catch((e) => {
@@ -487,6 +499,9 @@ export default function Today() {
         </Link>
       )}
       {msg && <div className={`notice ${msg.kind}`}>{msg.text}</div>}
+      {mapStale && (
+        <p className="muted" style={{ fontSize: "0.85rem" }}>The free map servers are busy, so &quot;New on the map&quot; is from {ago(mapStale)}.</p>
+      )}
       {Object.keys(failed).length > 0 && (
         <div className="notice info">
           Couldn&apos;t load {Object.keys(failed).map((s) => SOURCES.find((x) => x.id === s)?.label.toLowerCase()).join(", ")} right now. The rest are below; try again in a minute.
