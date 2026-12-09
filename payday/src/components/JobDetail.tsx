@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, day, dayOf, money, today, type Job, type JobEvent, type JobReferral } from "@/lib/api";
+import { api, day, dayOf, money, today, type Job, type JobEvent, type JobReferral, type JobReview, type JobSettings } from "@/lib/api";
 
 const EVENT_LABEL: Record<string, string> = {
   created: "Job started", scheduled: "Install date set", installed: "Installed", hold: "Put on hold", resume: "Back on",
   cancelled: "Cancelled", reopened: "Reopened", contact: "You checked in", customer_question: "Customer asked a question",
   customer_reschedule: "Customer asked to reschedule", link_sent: "Status link sent", note: "Note",
-  referral_asked: "Asked for referrals",
+  referral_asked: "Asked for referrals", review_asked: "Asked for a review",
 };
 
 function eventText(e: JobEvent): string {
@@ -16,28 +16,45 @@ function eventText(e: JobEvent): string {
   return `${EVENT_LABEL[e.kind] ?? e.kind}${extra ? `: ${extra}` : ""}`;
 }
 
-/** Text, email or copy the referral message (the rep can edit it in their messages app before it goes). */
-function ReferralSend({ job, referral }: { job: Job; referral: JobReferral }) {
-  const [copied, setCopied] = useState(false);
+/** Text, email or copy a message (the rep can edit it in their messages app before it goes). */
+function SendBox({ message, phone, email, subject, onSent }: {
+  message: string; phone: string | null; email: string | null; subject: string; onSent?: () => void;
+}) {
+  const [copied, setCopied] = useState<"" | "yes" | "no">("");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message);
+      setCopied("yes");
+      onSent?.();
+    } catch {
+      setCopied("no");  // the browser refused: the rep can still select the message above and copy it
+    }
+    setTimeout(() => setCopied(""), 4000);
+  };
   return (
     <>
-      <p style={{ margin: "0 0 8px", fontSize: "0.88rem", background: "var(--bar)", padding: 10, borderRadius: 8 }}>{referral.message}</p>
+      <p style={{ margin: "0 0 8px", fontSize: "0.88rem", background: "var(--bar)", padding: 10, borderRadius: 8, userSelect: "all" }}>{message}</p>
       <div className="row">
-        {job.customer_phone && <a className="button small" href={`sms:${job.customer_phone}?&body=${encodeURIComponent(referral.message)}`}>Text it</a>}
-        {job.customer_email && <a className="button small ghost" href={`mailto:${job.customer_email}?subject=${encodeURIComponent("Know anyone who'd want the same?")}&body=${encodeURIComponent(referral.message)}`}>Email it</a>}
-        <button className="small ghost" onClick={async () => { await navigator.clipboard.writeText(referral.message); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>
-          {copied ? "Copied" : "Copy message"}</button>
+        {phone && <a className="button small" href={`sms:${phone}?&body=${encodeURIComponent(message)}`} onClick={onSent}>Text it</a>}
+        {email && <a className="button small ghost" href={`mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`} onClick={onSent}>Email it</a>}
+        <button className="small ghost" onClick={copy}>{copied === "yes" ? "Copied" : "Copy message"}</button>
       </div>
+      {copied === "no" && <p className="muted" style={{ margin: "6px 0 0", fontSize: "0.8rem" }}>Couldn&apos;t copy here. Tap the message above to select it, then copy.</p>}
     </>
   );
+}
+
+function ReferralSend({ job, referral }: { job: Job; referral: JobReferral }) {
+  return <SendBox message={referral.message} phone={job.customer_phone} email={job.customer_email} subject="Know anyone who'd want the same?" />;
 }
 
 /** One job, opened from the board: schedule it, mark it installed, check in, send the status link, hold or cancel. */
 export default function JobDetail({ id, reasons, onClose, onChanged }: {
   id: number; reasons: string[]; onClose: () => void; onChanged: () => void;
 }) {
-  const [job, setJob] = useState<(Job & { events: JobEvent[]; referral: JobReferral | null }) | null>(null);
+  const [job, setJob] = useState<(Job & { events: JobEvent[]; referral: JobReferral | null; review: JobReview | null }) | null>(null);
   const [reward, setReward] = useState("");
+  const [reviewUrl, setReviewUrl] = useState("");
   const [installOn, setInstallOn] = useState("");
   const [installedOn, setInstalledOn] = useState(today());
   const [contactNote, setContactNote] = useState("");
@@ -50,7 +67,7 @@ export default function JobDetail({ id, reasons, onClose, onChanged }: {
 
   const load = async () => {
     try {
-      const j = await api<Job & { events: JobEvent[]; referral: JobReferral | null }>(`/v1/payday/jobs/${id}`, { query: { today: today() } });
+      const j = await api<Job & { events: JobEvent[]; referral: JobReferral | null; review: JobReview | null }>(`/v1/payday/jobs/${id}`, { query: { today: today() } });
       setJob(j);
       setInstallOn(j.install_on ?? "");
       setFields({ customer_name: j.customer_name, customer_phone: j.customer_phone ?? "", customer_email: j.customer_email ?? "",
@@ -168,6 +185,43 @@ export default function JobDetail({ id, reasons, onClose, onChanged }: {
               </div>
             )}
 
+            {job.installed_on && !job.cancelled_on && job.review && (
+              <div className={`panel${job.review_ready ? " referral-ready" : ""}`}>
+                <h3 style={{ margin: "0 0 4px" }}>Ask for a review</h3>
+                {job.review.url && job.review.message ? (
+                  <>
+                    <p className="muted" style={{ margin: "0 0 8px", fontSize: "0.85rem" }}>
+                      {job.review.asked_at ? `Asked ${dayOf(job.review.asked_at)}. You can send it again.` : "Reviews from happy customers bring in the next ones."}
+                    </p>
+                    <SendBox message={job.review.message} phone={job.customer_phone} email={job.customer_email}
+                      subject="A quick favor" onSent={() => !job.review?.asked_at && act("/review-asked")} />
+                  </>
+                ) : (
+                  <form className="row" onSubmit={async (e) => {
+                    e.preventDefault();
+                    setBusy(true);
+                    setError("");
+                    try {
+                      const prefs = await api<JobSettings>("/v1/payday/jobs-settings");
+                      await api("/v1/payday/jobs-settings", { method: "PUT", body: { ...prefs, review_url: reviewUrl } });
+                      await load();
+                    } catch (err) {
+                      setError((err as Error).message);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}>
+                    <p className="muted" style={{ margin: 0, fontSize: "0.85rem", flexBasis: "100%" }}>
+                      Where should customers leave you a review? Paste your Google Business review link (or Yelp, or your company&apos;s page) once and every job can use it.
+                    </p>
+                    <input type="url" required style={{ flex: 1 }} placeholder="https://g.page/r/…/review" value={reviewUrl} maxLength={500}
+                      onChange={(e) => setReviewUrl(e.target.value)} />
+                    <button className="small" disabled={busy}>Save link</button>
+                  </form>
+                )}
+              </div>
+            )}
+
             {!closed && (
               <div className="panel">
                 <h3 style={{ margin: "0 0 8px" }}>Check in</h3>
@@ -197,7 +251,10 @@ export default function JobDetail({ id, reasons, onClose, onChanged }: {
               <div className="row">
                 {job.customer_phone && <a className="button small" href={`sms:${job.customer_phone}?&body=${encodeURIComponent(msg)}`} onClick={linkSent}>Text it</a>}
                 {job.customer_email && <a className="button small ghost" href={`mailto:${job.customer_email}?subject=${encodeURIComponent("Your install status")}&body=${encodeURIComponent(msg)}`} onClick={linkSent}>Email it</a>}
-                <button className="small ghost" onClick={async () => { await navigator.clipboard.writeText(job.status_url); setCopied(true); linkSent(); setTimeout(() => setCopied(false), 2000); }}>
+                <button className="small ghost" onClick={async () => {
+                  try { await navigator.clipboard.writeText(job.status_url); setCopied(true); linkSent(); setTimeout(() => setCopied(false), 2000); }
+                  catch { setError(`Couldn't copy here. The link is ${job.status_url}`); }
+                }}>
                   {copied ? "Copied" : "Copy link"}</button>
                 <a className="small" href={job.status_url} target="_blank" rel="noreferrer">Preview</a>
               </div>

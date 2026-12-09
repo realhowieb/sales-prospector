@@ -133,15 +133,16 @@ export default function Jobs() {
             </section>
           )}
 
-          {board.referral_ready > 0 && (
+          {(board.referral_ready > 0 || board.review_ready > 0) && (
             <section className="panel referral-ready" style={{ marginBottom: 14 }}>
-              <h2>Ready for a referral</h2>
-              <p className="muted" style={{ margin: "0 0 8px" }}>Installed and safe from clawback. Happy customers, the best time to ask for friends.</p>
+              <h2>Happy customers: ready to ask</h2>
+              <p className="muted" style={{ margin: "0 0 8px" }}>Installed and safe from clawback, the best time to ask for friends and a review.</p>
               <div className="needs-list">
-                {jobs.filter((j) => j.referral_ready).map((j) => (
+                {jobs.filter((j) => j.referral_ready || j.review_ready).map((j) => (
                   <button key={j.id} className="job-card" onClick={() => setOpen(j.id)} style={{ marginBottom: 0 }}>
                     <b>{j.customer_name}</b>
-                    <span className="meta">{[j.product, j.installed_on ? `installed ${day(j.installed_on)}` : ""].filter(Boolean).join(" · ")} · Ask for a referral →</span>
+                    <span className="meta">{[j.product, j.installed_on ? `installed ${day(j.installed_on)}` : ""].filter(Boolean).join(" · ")} · Ask for{" "}
+                      {[j.referral_ready && "a referral", j.review_ready && "a review"].filter(Boolean).join(" and ")} →</span>
                   </button>
                 ))}
               </div>
@@ -198,6 +199,12 @@ export default function Jobs() {
                 </label>
                 <label className="check-label"><input type="checkbox" checked={prefs.email_alerts} onChange={(e) => setPrefs({ ...prefs, email_alerts: e.target.checked })} />
                   Morning email when a job needs me</label>
+                {"review_url" in prefs && (
+                  <label className="wide">Review link (where customers leave you a review)
+                    <input type="url" placeholder="https://g.page/r/…/review" value={prefs.review_url ?? ""} maxLength={500}
+                      onChange={(e) => setPrefs({ ...prefs, review_url: e.target.value })} />
+                  </label>
+                )}
               </div>
               <p className="muted" style={{ fontSize: "0.82rem" }}>
                 The cooling-off window counts Monday to Saturday after the day it&apos;s signed (the FTC&apos;s door-to-door rule is 3 business days). Your state or company may give

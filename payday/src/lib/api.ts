@@ -195,13 +195,15 @@ export type Job = {
   note: string; stage: JobStage; stage_label: string; risks: JobRisk[]; safe_on: string | null;
   commission: number | null; sale_status: Status | null; status_url: string;
   referral_ready: boolean; referrer_id?: number | null; referral_asked_at?: string | null;
+  review_ready: boolean; review_asked_at?: string | null;
 };
+export type JobReview = { url: string | null; message: string | null; asked_at: string | null };
 export type JobReferral = { link: string; message: string; reward: string | null; active: boolean; friends: number; asked_at: string | null };
 export type JobEvent = { id: number; kind: string; detail: Record<string, string>; at: string };
-export type JobSettings = { cancel_business_days: number; unscheduled_days: number; hold_days: number; email_alerts: boolean };
+export type JobSettings = { cancel_business_days: number; unscheduled_days: number; hold_days: number; email_alerts: boolean; review_url?: string };
 export type JobBoard = {
   jobs: Job[]; counts: Record<JobStage, number>; at_risk: { jobs: number; commission: number }; open: number;
-  installs_this_week: number; referral_ready: number; settings: JobSettings; cancel_reasons: string[]; free_open_jobs: number | null;
+  installs_this_week: number; referral_ready: number; review_ready: number; settings: JobSettings; cancel_reasons: string[]; free_open_jobs: number | null;
 };
 export type PublicJob = {
   customer_first_name: string; product: string; signed_on: string; install_on: string | null; installed_on: string | null;
