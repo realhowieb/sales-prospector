@@ -24,6 +24,7 @@ Booked (managed in FirstKnock → My Pipeline → Bookings; customers book on bo
 Closer (closer.hsfinest.com): GET/POST /v1/quotes · GET/PUT/DELETE /v1/quotes/{id} · POST /v1/quotes/{id}/void
   POST /v1/quotes/{id}/reopen · POST /v1/quotes/{id}/deposit · GET/PUT /v1/closer-profile
   GET /v1/public/quote/{code} · POST /v1/public/quote/{code}/sign   (no sign-in: the signing page)
+  POST /v1/public/demo · POST /v1/public/sales-chat   (no sign-in: hsfinest.com's instant demo and sales chat)
 GET  /v1/discover                     businesses in an area by category, scored (lat/lon/radius_mi: around the rep)
 GET  /v1/pipeline · PUT/DELETE /v1/pipeline/{prospect_id}   (a PUT with `visit` also records a door knock)
 POST /v1/pipeline-read-card          a business card photo -> lead details (the photo isn't kept)
@@ -85,6 +86,7 @@ from api import referrals as ref_mod
 from api import booked as booked_mod
 from api import cards as cards_mod
 from api import notes as notes_mod
+from api import sales_demo
 from api import route_plan
 from api import phones as phones_mod
 from api import closer as closer_mod
@@ -980,6 +982,62 @@ class ReferralSubmission(BaseModel):
 
 def _client_ip(request: Request) -> str:
     return (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (request.client.host if request.client else "?")
+
+
+# --------------------------------------------------------------------------- #
+# hsfinest.com: the instant demo and the sales chat (no sign-in)
+# --------------------------------------------------------------------------- #
+class DemoIn(BaseModel):
+    trade: str = Field(trades.DEFAULT_TRADE, max_length=40)
+    area: str = Field(..., min_length=2, max_length=120)
+
+
+@app.post("/v1/public/demo")
+def public_demo(body: DemoIn, request: Request) -> dict:
+    """What FirstKnock finds for this trade in this city: 10 real businesses, an opener each, a short route."""
+    ip = _client_ip(request)
+    limits.limit(f"demo:{ip}", 8, 3600, "You've tried a lot of searches. Start your free trial to keep going.")
+    limits.limit("demo:all", 400, 86400, "The demo is busy today. Start free to see your leads.")
+    trade = body.trade if body.trade in trades.TRADES else trades.DEFAULT_TRADE
+    area = " ".join(body.area.split())
+    bbox = cached(("area", area.lower()), 7 * 86400, lambda: geocode_area(area))
+    if bbox is None:
+        raise HTTPException(422, f"Couldn't find “{area}”. Try a city and state, like “Palo Alto, CA”.")
+    s, w, n, e = bbox
+    if (n - s) * (e - w) > discover_core.MAX_BBOX_AREA:
+        raise HTTPException(422, "That area is too big. Try a city or neighborhood.")
+    query = discover_core.build_query(bbox, sales_demo.categories_for(trade), 200)
+    elements, stale = cached_or_stale(("discover", query), 3600, lambda: discover_fetch(query))
+    rows = discover_core.parse_listings(elements, trades.get(trade)["profile"])
+    want = area.split(",")[0].strip().lower()
+    rows = [r for r in rows if (r["city"].strip().lower() == want if r.get("city") else likely_city(r, want))]
+    log.info("Demo search: trade=%s area=%s found=%d", trade, area, len(rows))
+    return {"area": area, "trade": trade, "trade_label": trades.get(trade)["label"], "count": len(rows),
+            **sales_demo.shape(rows, trade), "stale_since": stale_label(stale)}
+
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=1500)
+
+
+class SalesChatIn(BaseModel):
+    messages: list[ChatTurn] = Field(..., min_length=1, max_length=24)
+    context: str = Field("", max_length=300)  # what they tried in the demo, e.g. "Solar & energy in Palo Alto, CA: 143 found"
+
+
+@app.post("/v1/public/sales-chat")
+def public_sales_chat(body: SalesChatIn, request: Request) -> dict:
+    """Answers a visitor's questions about the HS Finest sales apps and points them to the right plan."""
+    if not spots_mod.ai_available():
+        raise HTTPException(503, "Chat isn't available right now. Start free and look around, no card needed.")
+    ip = _client_ip(request)
+    limits.limit(f"chat:{ip}", 30, 3600, "That's a lot of questions for one hour. Start free and try it yourself.")
+    limits.limit("chat:all", 2000, 86400, "Chat is busy today. Start free and look around, no card needed.")
+    reply = sales_demo.chat([m.model_dump() for m in body.messages], body.context)
+    if not reply:
+        raise HTTPException(502, "Couldn't answer that just now. Try again, or start free and look around.")
+    return {"reply": reply}
 
 
 @app.get("/v1/referrers")
