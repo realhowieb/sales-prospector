@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, day, dayOf, money, today, type Job, type JobEvent } from "@/lib/api";
+import { api, day, dayOf, money, today, type Job, type JobEvent, type JobReferral } from "@/lib/api";
 
 const EVENT_LABEL: Record<string, string> = {
   created: "Job started", scheduled: "Install date set", installed: "Installed", hold: "Put on hold", resume: "Back on",
   cancelled: "Cancelled", reopened: "Reopened", contact: "You checked in", customer_question: "Customer asked a question",
   customer_reschedule: "Customer asked to reschedule", link_sent: "Status link sent", note: "Note",
+  referral_asked: "Asked for referrals",
 };
 
 function eventText(e: JobEvent): string {
@@ -15,11 +16,28 @@ function eventText(e: JobEvent): string {
   return `${EVENT_LABEL[e.kind] ?? e.kind}${extra ? `: ${extra}` : ""}`;
 }
 
+/** Text, email or copy the referral message (the rep can edit it in their messages app before it goes). */
+function ReferralSend({ job, referral }: { job: Job; referral: JobReferral }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <>
+      <p style={{ margin: "0 0 8px", fontSize: "0.88rem", background: "var(--bar)", padding: 10, borderRadius: 8 }}>{referral.message}</p>
+      <div className="row">
+        {job.customer_phone && <a className="button small" href={`sms:${job.customer_phone}?&body=${encodeURIComponent(referral.message)}`}>Text it</a>}
+        {job.customer_email && <a className="button small ghost" href={`mailto:${job.customer_email}?subject=${encodeURIComponent("Know anyone who'd want the same?")}&body=${encodeURIComponent(referral.message)}`}>Email it</a>}
+        <button className="small ghost" onClick={async () => { await navigator.clipboard.writeText(referral.message); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>
+          {copied ? "Copied" : "Copy message"}</button>
+      </div>
+    </>
+  );
+}
+
 /** One job, opened from the board: schedule it, mark it installed, check in, send the status link, hold or cancel. */
 export default function JobDetail({ id, reasons, onClose, onChanged }: {
   id: number; reasons: string[]; onClose: () => void; onChanged: () => void;
 }) {
-  const [job, setJob] = useState<(Job & { events: JobEvent[] }) | null>(null);
+  const [job, setJob] = useState<(Job & { events: JobEvent[]; referral: JobReferral | null }) | null>(null);
+  const [reward, setReward] = useState("");
   const [installOn, setInstallOn] = useState("");
   const [installedOn, setInstalledOn] = useState(today());
   const [contactNote, setContactNote] = useState("");
@@ -32,7 +50,7 @@ export default function JobDetail({ id, reasons, onClose, onChanged }: {
 
   const load = async () => {
     try {
-      const j = await api<Job & { events: JobEvent[] }>(`/v1/payday/jobs/${id}`, { query: { today: today() } });
+      const j = await api<Job & { events: JobEvent[]; referral: JobReferral | null }>(`/v1/payday/jobs/${id}`, { query: { today: today() } });
       setJob(j);
       setInstallOn(j.install_on ?? "");
       setFields({ customer_name: j.customer_name, customer_phone: j.customer_phone ?? "", customer_email: j.customer_email ?? "",
@@ -117,6 +135,36 @@ export default function JobDetail({ id, reasons, onClose, onChanged }: {
                   <button className="small" disabled={busy || !installedOn} onClick={() => act("/installed", { installed_on: installedOn })}>Mark installed</button>
                 </div>
                 {job.payday_sale_id && <p className="muted" style={{ fontSize: "0.8rem", margin: "8px 0 0" }}>Marking it installed re-dates the sale&apos;s install payment in Payday.</p>}
+              </div>
+            )}
+
+            {job.installed_on && !job.cancelled_on && (
+              <div className={`panel${job.referral_ready ? " referral-ready" : ""}`}>
+                <h3 style={{ margin: "0 0 4px" }}>{job.referral ? "Referrals" : "Ask for a referral"}</h3>
+                {job.referral ? (
+                  <>
+                    <p className="muted" style={{ margin: "0 0 8px", fontSize: "0.85rem" }}>
+                      Asked {dayOf(job.referral.asked_at)}{job.referral.reward ? `, with ${job.referral.reward} per friend` : ""}.{" "}
+                      <b style={{ color: "var(--text)" }}>{job.referral.friends} friend{job.referral.friends === 1 ? "" : "s"}</b> signed up so far
+                      {job.referral.friends > 0 && <> (they&apos;re in your <a href="https://firstknock.hsfinest.com/referrals/">FirstKnock pipeline</a>)</>}.
+                      {!job.referral.active && " The link is turned off in FirstKnock."}
+                    </p>
+                    <ReferralSend job={job} referral={job.referral} />
+                  </>
+                ) : (
+                  <>
+                    <p className="muted" style={{ margin: "0 0 8px", fontSize: "0.85rem" }}>
+                      {job.referral_ready ? "It's installed and safe from clawback: the best time to ask a happy customer for friends. "
+                        : "You can ask now, or wait until it's safe from clawback (Payday reminds you then). "}
+                      This makes their own referral link. Friends who use it land in your FirstKnock pipeline.
+                    </p>
+                    <div className="row">
+                      <input style={{ flex: 1 }} placeholder="Reward per friend (optional), e.g. a $50 gift card" value={reward} maxLength={120}
+                        onChange={(e) => setReward(e.target.value)} />
+                      <button className="small" disabled={busy} onClick={() => act("/referral", { reward })}>Make referral link</button>
+                    </div>
+                  </>
+                )}
               </div>
             )}
 

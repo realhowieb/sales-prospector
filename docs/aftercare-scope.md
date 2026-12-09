@@ -135,7 +135,9 @@ RLS on, with all writes server-side through the service key. That's the same mod
 | Setup | run migration 038, then Payday's existing Render static site redeploys on merge. No new site, domain or origin |
 
 ## Phase 2
-- **Referral and review ask at "Safe"**: one tap creates a referrer link (`api/referrals.py`) with a message ready to send.
+- **Referral ask at "Safe"** (built, migration 039): "Ready for a referral" on the board and in the morning email;
+  one tap creates the customer's Referrals link (reusing `api/referrals.py`, optional reward per friend) with a message
+  ready to send; the job shows friends signed up. A review ask is not built.
 - **Trade stage templates** (solar: survey → permit → install → PTO; security: install → activation) and custom stages.
 - **Crew manager view**: team jobs at risk, cancel rate by rep, average days from signing to install.
 - **Cancel reasons report**: why deals die, by month and product.

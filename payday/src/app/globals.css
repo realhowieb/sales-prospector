@@ -348,3 +348,4 @@ button.small, .button.small { padding: 4px 10px; font-size: 0.82rem; }
 .status-steps li.done .dot { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 @media (max-width: 1000px) { .jobs-board { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .jobs-board { grid-template-columns: 1fr; } }
+.panel.referral-ready { border-color: var(--accent); }
