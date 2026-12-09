@@ -146,7 +146,10 @@ RLS on, with all writes server-side through the service key. That's the same mod
   from the dates, the install step is `installed_on`, and the rest are days in `aftercare_jobs.steps`. A step after the
   install open 7 days flags the job. Security's "Activated" is a step after "Installed" (answers open question 3).
   Rep-defined custom steps are not built.
-- **Crew manager view**: team jobs at risk, cancel rate by rep, average days from signing to install.
+- **Crew manager view** (built, no migration): Crew's Jobs page (managers only) shows the team's jobs that need a
+  rep with commission at stake, open jobs, cancel rate and average days from signing to install over 90 days (team and
+  per rep), and why jobs cancel. Each job is judged with its rep's own settings and trade. Managers see customer name,
+  product, stage and risk, never contact details; the Crew join form tells reps so.
 - **Cancel reasons report**: why deals die, by month and product.
 
 ## Phase 3 (later, only if reps ask)

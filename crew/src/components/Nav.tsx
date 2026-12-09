@@ -11,6 +11,7 @@ import HsfMark from "./HsfMark";
 const LINKS = [
   { href: "/", label: "Leaderboard" },
   { href: "/contests/", label: "Contests" },
+  { href: "/jobs/", label: "Jobs" },
   { href: "/team/", label: "Team" },
 ];
 

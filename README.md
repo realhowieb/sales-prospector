@@ -109,7 +109,10 @@ It's a rep's own record of what they're owed, kept apart from the company's numb
   off each step, cards show the next one, the customer's status page follows them, and a step after the install still
   open 7 days later flags the job (e.g. a security system never activated). The install step is still `installed_on`,
   so Safe and the clawback math don't change. Needs
-  [`migrations/041_aftercare_trade_steps.sql`](migrations/041_aftercare_trade_steps.sql). A morning email (from the daily job,
+  [`migrations/041_aftercare_trade_steps.sql`](migrations/041_aftercare_trade_steps.sql). Crew managers get a **Jobs**
+  page (`GET /v1/crew/jobs`): the team's jobs that need a rep with commission at stake, cancel rate and average days
+  from signing to install (last 90 days, team and per rep) and why jobs cancel, judged with each rep's own settings.
+  Managers see name, product, stage and risk, never the customer's contact details. A morning email (from the daily job,
   only when something new needs the rep; off switch on the Jobs page). Free accounts: 5 open jobs. Logic and tests:
   `api/aftercare.py`, `tests/test_aftercare.py`. Needs [`migrations/038_aftercare.sql`](migrations/038_aftercare.sql);
   before it's run, the rest of Payday works and Closer skips making jobs.

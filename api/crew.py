@@ -123,6 +123,75 @@ def totals(stats: dict[str, dict], show_money: bool) -> dict:
     return out
 
 
+JOB_WINDOW_DAYS = 90  # cancel rate and days to install are over jobs signed / installed in this window
+
+
+def job_report(members: list[dict], jobs: list[dict], sales: list[dict], prefs: dict[str, dict], today: date) -> dict:
+    """The manager's view of the team's Payday Jobs: totals, a row per rep, the jobs at risk and why jobs cancel.
+
+    Uses the same stage and risk rules as the rep's own board (each rep's own settings). Customers' contact details
+    are left out: the manager sees the name, product, stage and what's wrong.
+    """
+    from api import aftercare as care  # noqa: PLC0415  (crew stays importable without the jobs module's deps)
+
+    since = today - timedelta(days=JOB_WINDOW_DAYS)
+    by_sale = {s["id"]: s for s in sales}
+    names = {m["user_id"]: m.get("display_name") or m.get("email") or "Rep" for m in members}
+    reps = {m["user_id"]: {"user_id": m["user_id"], "name": names[m["user_id"]], "role": m.get("role"), "open": 0,
+                           "at_risk": 0, "at_risk_commission": 0.0, "signed": 0, "cancelled": 0, "_days": []}
+            for m in members}
+    at_risk, reasons = [], {}
+    for job in jobs:
+        rep = reps.get(job.get("owner_user_id"))
+        if rep is None:
+            continue
+        row = care.enrich(job, today, prefs.get(job["owner_user_id"]) or care.DEFAULT_SETTINGS, by_sale.get(job.get("payday_sale_id")))
+        signed, installed = _d(row.get("signed_on")), _d(row.get("installed_on"))
+        if row["stage"] in care.OPEN_STAGES:
+            rep["open"] += 1
+        if signed and signed >= since:
+            rep["signed"] += 1
+            if row["stage"] == "cancelled":
+                rep["cancelled"] += 1
+                reason = row.get("cancel_reason") or "No reason given"
+                reasons[reason] = reasons.get(reason, 0) + 1
+        if installed and signed and installed >= since:
+            rep["_days"].append((installed - signed).days)
+        if row["risks"]:
+            rep["at_risk"] += 1
+            rep["at_risk_commission"] = round(rep["at_risk_commission"] + (row["commission"] or 0), 2)
+            at_risk.append({"id": row["id"], "rep": rep["name"], "rep_id": rep["user_id"], "customer_name": row["customer_name"],
+                            "product": row.get("product") or "", "stage": row["stage"], "stage_label": row["stage_label"],
+                            "next_step": row.get("next_step") if len(row.get("step_list") or []) > 1 else None,
+                            "risks": [r["text"] for r in row["risks"]],
+                            "commission": row["commission"], "signed_on": row.get("signed_on"), "install_on": row.get("install_on"),
+                            "days_since_signed": (today - signed).days if signed else None})
+    rows = []
+    for rep in reps.values():
+        days = rep.pop("_days")
+        if rep["role"] == "manager" and not (rep["open"] or rep["signed"] or days):
+            continue  # managers who don't sell stay off the table
+        rep["cancel_rate"] = round(rep["cancelled"] / rep["signed"], 3) if rep["signed"] else None
+        rep["avg_days_to_install"] = round(sum(days) / len(days), 1) if days else None
+        rep["installed"] = len(days)
+        rows.append(rep)
+    rows.sort(key=lambda r: (-r["at_risk"], -r["open"], r["name"].lower()))
+    at_risk.sort(key=lambda j: (-(j["commission"] or 0), j["rep"].lower()))
+    all_days = [d for j in jobs if (sg := _d(j.get("signed_on"))) and (ins := _d(j.get("installed_on"))) and ins >= since
+                and j.get("owner_user_id") in reps for d in [(ins - sg).days]]
+    signed_n = sum(r["signed"] for r in rows)
+    cancelled_n = sum(r["cancelled"] for r in rows)
+    return {"window_days": JOB_WINDOW_DAYS, "since": since.isoformat(),
+            "totals": {"open": sum(r["open"] for r in rows), "at_risk": len(at_risk),
+                       "at_risk_commission": round(sum(j["commission"] or 0 for j in at_risk), 2),
+                       "signed": signed_n, "cancelled": cancelled_n,
+                       "cancel_rate": round(cancelled_n / signed_n, 3) if signed_n else None,
+                       "avg_days_to_install": round(sum(all_days) / len(all_days), 1) if all_days else None,
+                       "tracking": sum(1 for r in rows if r["open"] or r["signed"] or r["installed"])},
+            "reps": rows, "at_risk": at_risk,
+            "cancel_reasons": sorted(({"reason": k, "count": v} for k, v in reasons.items()), key=lambda x: (-x["count"], x["reason"]))}
+
+
 def new_code() -> str:
     return "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
 

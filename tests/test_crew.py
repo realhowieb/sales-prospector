@@ -101,6 +101,19 @@ class CrewRouteTests(unittest.TestCase):
         member = {"team_id": "t1", "role": role, "display_name": uid, "territory": ""} if role else None
         return mock.patch.object(crew, "my_membership", return_value=member)
 
+    def test_manager_only(self):
+        with mock.patch.object(main.care, "team_jobs", return_value=JOBS) as tj, \
+                mock.patch.object(main.care, "team_sales", return_value=JOB_SALES), \
+                mock.patch.object(main.care, "team_prefs", return_value={}):
+            with self.as_user("b", "rep"):
+                self.assertEqual(self.client.get("/v1/crew/jobs").status_code, 403)
+            with self.as_user("a", "manager"):
+                r = self.client.get("/v1/crew/jobs", params={"today": "2026-12-08"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["totals"]["at_risk"], 2)
+        self.assertEqual(tj.call_args.args[1], ["a", "b", "c"])
+        self.assertEqual(tj.call_args.args[2], date(2026, 9, 9))
+
     def test_no_team(self):
         with self.as_user("z", None):
             self.assertEqual(self.client.get("/v1/crew").json(), {"team": None})
@@ -167,3 +180,44 @@ class CrewRouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+JOB_TODAY = date(2026, 12, 8)
+JOBS = [  # b: one at risk (unscheduled), one cancelled, one installed; c: one installed with an overdue activation
+    {"id": 1, "owner_user_id": "b", "customer_name": "Dana Lee", "customer_phone": "555-0101", "customer_email": "d@x.com",
+     "address": "1 Elm", "product": "Alarm", "signed_on": "2026-11-20", "cancel_window_ends": "2026-11-24", "install_on": None,
+     "installed_on": None, "on_hold": False, "held_at": None, "cancelled_on": None, "last_contact_at": None,
+     "customer_request_at": None, "payday_sale_id": 11, "status_code": "a" * 16},
+    {"id": 2, "owner_user_id": "b", "customer_name": "Eli Ng", "product": "Alarm", "signed_on": "2026-11-01", "cancelled_on": "2026-11-05",
+     "cancel_reason": "Financing fell through", "payday_sale_id": None, "status_code": "b" * 16},
+    {"id": 3, "owner_user_id": "b", "customer_name": "Fay Ho", "product": "Alarm", "signed_on": "2026-11-01", "installed_on": "2026-11-05",
+     "payday_sale_id": None, "status_code": "c" * 16},
+    {"id": 4, "owner_user_id": "c", "customer_name": "Gus Fox", "product": "Alarm", "signed_on": "2026-11-10", "installed_on": "2026-11-20",
+     "trade": "security", "steps": {}, "payday_sale_id": 12, "status_code": "d" * 16},
+    {"id": 5, "owner_user_id": "x", "customer_name": "Not on team", "signed_on": "2026-12-01", "status_code": "e" * 16},
+]
+JOB_SALES = [{"id": 11, "owner_user_id": "b", "commission": 400, "status": "pending", "sold_on": "2026-11-20", "clawback_days": 90},
+             {"id": 12, "owner_user_id": "c", "commission": 600, "status": "pending", "sold_on": "2026-11-10", "clawback_days": 90}]
+
+
+@unittest.skipIf(crew is None, "fastapi not installed")
+class JobReportTests(unittest.TestCase):
+    def test_report(self):
+        rep = crew.job_report(MEMBERS, JOBS, JOB_SALES, {}, JOB_TODAY)
+        t = rep["totals"]
+        self.assertEqual((t["open"], t["at_risk"], t["at_risk_commission"]), (2, 2, 1000.0))
+        self.assertEqual((t["signed"], t["cancelled"], t["cancel_rate"]), (4, 1, 0.25))
+        self.assertEqual(t["avg_days_to_install"], 7.0)           # (4 + 10) / 2
+        ben = next(r for r in rep["reps"] if r["user_id"] == "b")
+        self.assertEqual((ben["open"], ben["at_risk"], ben["cancel_rate"], ben["avg_days_to_install"]), (1, 1, round(1 / 3, 3), 4.0))
+        self.assertNotIn("a", [r["user_id"] for r in rep["reps"]])  # a manager with no jobs stays off
+        self.assertEqual([j["customer_name"] for j in rep["at_risk"]], ["Gus Fox", "Dana Lee"])   # most money first
+        self.assertIn("Activated isn't checked off", rep["at_risk"][0]["risks"][0])
+        self.assertEqual([j["next_step"] for j in rep["at_risk"]], ["Activated", None])   # no "Next: Installed" on one-step trades
+        self.assertTrue(all(k not in j for j in rep["at_risk"] for k in ("customer_phone", "customer_email", "address", "status_code")))
+        self.assertEqual(rep["cancel_reasons"], [{"reason": "Financing fell through", "count": 1}])
+
+    def test_uses_each_reps_settings(self):
+        rep = crew.job_report(MEMBERS, JOBS[:1], JOB_SALES, {"b": {"unscheduled_days": 30}}, JOB_TODAY)
+        self.assertEqual(rep["totals"]["at_risk"], 0)               # Ben flags unscheduled jobs after 30 days
+

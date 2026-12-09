@@ -44,7 +44,7 @@ export default function Onboard({ onDone, initialCode = "" }: { onDone: (v: Crew
               autoCapitalize="characters" spellCheck={false} />
           </label>
           <p className="muted wide" style={{ margin: 0, fontSize: "0.85rem" }}>
-            Your team will see your doors knocked, leads added, leads worked and closes from FirstKnock and Payday. Your manager also sees your commission totals.
+            Your team will see your doors knocked, leads added, leads worked and closes from FirstKnock and Payday. Your manager also sees your commission totals, and the jobs you track in Payday (stage and what&apos;s wrong, not your customers&apos; contact details).
           </p>
           <button className="wide" disabled={!!busy}>{busy === "join" ? "Joining…" : "Join team"}</button>
         </form>
