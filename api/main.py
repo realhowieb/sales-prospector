@@ -42,6 +42,9 @@ GET /v1/payday/summary?month=YYYY-MM · GET/PUT /v1/payday/settings
 GET /v1/payday/won                    FirstKnock leads marked Won that aren't logged yet
 GET/POST /v1/payday/rules · PUT/DELETE /v1/payday/rules/{id} · POST /v1/payday/rules/parse   payout rules
 GET /v1/payday/timeline · PUT /v1/payday/payouts/{id} · GET /v1/payday/audit?start&end
+GET/POST /v1/payday/jobs · GET/PUT/DELETE /v1/payday/jobs/{id} · GET/PUT /v1/payday/jobs-settings   Jobs (Aftercare)
+POST /v1/payday/jobs/{id}/installed|cancel|reopen|hold|contact|link-sent
+GET /v1/public/job/{code} · POST /v1/public/job/{code}/message   the customer's install status page (no sign-in)
 Crew (crew.hsfinest.com, teams for sales managers):
 GET/POST/PUT/DELETE /v1/crew · POST /v1/crew/join · POST /v1/crew/leave · POST /v1/crew/code
 PUT/DELETE /v1/crew/members/{user_id} · GET /v1/crew/leaderboard?period=today|week|month&metric=…
@@ -90,6 +93,7 @@ from api import sales_demo
 from api import route_plan
 from api import phones as phones_mod
 from api import closer as closer_mod
+from api import aftercare as care
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
 from api import cache
@@ -1316,8 +1320,22 @@ def _log_closer_sale(settings: Settings, owner: User, q: dict) -> None:
         if planned:
             payday.add_payouts(settings, owner, created["id"], planned)
         closer_mod.link_sale(settings, q["id"], created["id"])
+        _start_job(settings, owner, q, sold_on, created["id"])
     except Exception as exc:  # noqa: BLE001
         log.warning("Closer: Payday sale not logged: %s", getattr(exc, "detail", exc))
+
+
+def _start_job(settings: Settings, owner: User, q: dict, sold_on: date, sale_id: int) -> None:
+    """A signed quote becomes a job on Payday's Jobs tab. Skipped (never an error) before migration 038 or when a
+    free account already has its open jobs."""
+    try:
+        today = local_today(None)
+        if not owner.pro and care.open_count(care.list_jobs(settings, owner), payday.list_sales(settings, owner), today) >= care.FREE_OPEN_JOBS:
+            return
+        prefs = care.get_prefs(settings, owner.id)
+        care.create_job(settings, owner, care.job_from_quote(q, sold_on, sale_id, prefs))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Closer: job not started: %s", getattr(exc, "detail", exc))
 
 
 @app.get("/v1/near")
@@ -1623,6 +1641,10 @@ def digest_run(x_digest_secret: str = Header(default=""), dry_run: bool = False,
     except Exception as exc:  # noqa: BLE001 — the lead emails above already went out
         report["payday_late"] = {"failed": 1, "errors": [getattr(exc, "detail", type(exc).__name__)]}
     try:
+        report["jobs"] = care.run_all(settings, lambda u: payday.list_sales(settings, u), dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001
+        report["jobs"] = {"failed": 1, "errors": [getattr(exc, "detail", type(exc).__name__)]}
+    try:
         report["booked"] = booked_mod.send_reminders(settings, dry_run=dry_run)
     except Exception as exc:  # noqa: BLE001
         report["booked"] = {"failed": 1, "errors": [getattr(exc, "detail", type(exc).__name__)]}
@@ -1750,10 +1772,23 @@ def payday_update(sale_id: int, body: PaydaySale, user: User = Depends(current_u
 def payday_installed(sale_id: int, body: SaleInstalled, user: User = Depends(current_user),
                      settings: Settings = Depends(get_settings)) -> dict:
     """The job was installed on this date: the install payment, and the ones after it, are re-dated from it."""
+    saved = _sale_installed(settings, user, sale_id, body.installed_on)
+    job = care.job_for_sale(settings, user, sale_id)  # keep the job on the Jobs tab in step
+    on = body.installed_on.isoformat() if body.installed_on else None
+    if job and job.get("installed_on") != on:
+        try:
+            care.update_job(settings, user, job["id"], {"installed_on": on})
+            care.add_event(settings, user, job["id"], "installed", {"on": on, "from": "sales"})
+        except Exception as exc:  # noqa: BLE001 — the sale saved; the job catches up next edit
+            log.warning("Payday: job install date not synced: %s", getattr(exc, "detail", exc))
+    return saved
+
+
+def _sale_installed(settings: Settings, user: User, sale_id: int, installed_on: date | None) -> dict:
     row = payday.get_sale(settings, user, sale_id)
     if "installed_on" not in row:
         raise HTTPException(503, "Run migrations/030_payday_installed.sql in Supabase to record install dates.")
-    sale = payday.clean_sale({**row, "installed_on": body.installed_on})
+    sale = payday.clean_sale({**row, "installed_on": installed_on})
     return _save_sale(settings, user, sale_id, sale)
 
 
@@ -1768,6 +1803,15 @@ def _save_sale(settings: Settings, user: User, sale_id: int, sale: dict) -> dict
             payday.add_payouts(settings, user, sale_id, planned)
     if sale.get("rule_id") or sale["status"] != "pending":
         _cascade_status(settings, user, sale_id, sale["status"], sale.get("paid_on"))
+    if sale["status"] in ("cancelled", "clawed_back"):  # cancelled on the Sales page: the job is too
+        try:
+            job = care.job_for_sale(settings, user, sale_id)
+            if job and not job.get("cancelled_on"):
+                care.update_job(settings, user, job["id"], {"cancelled_on": local_today(None).isoformat(),
+                                                            "cancel_reason": job.get("cancel_reason") or "Other"})
+                care.add_event(settings, user, job["id"], "cancelled", {"from": "sales", "status": sale["status"]})
+        except Exception as exc:  # noqa: BLE001 — the sale saved; the job catches up next edit
+            log.warning("Payday: job not cancelled: %s", getattr(exc, "detail", exc))
     return saved
 
 
@@ -1858,6 +1902,241 @@ def payday_audit(start: date, end: date, user: User = Depends(current_user), set
     if end < start or (end - start).days > 120:
         raise HTTPException(422, "Pick a period of up to four months.")
     return prules.audit(payday.list_sales(settings, user), payday.list_payouts(settings, user), start, end)
+
+
+# --------------------------------------------------------------------------- #
+# Payday Jobs (Aftercare): from signed to installed and safe
+# --------------------------------------------------------------------------- #
+class JobIn(BaseModel):
+    customer_name: str = Field("", max_length=120)
+    customer_phone: str | None = Field(None, max_length=40)
+    customer_email: str | None = Field(None, max_length=160)
+    address: str | None = Field(None, max_length=200)
+    product: str = Field("", max_length=200)
+    signed_on: date | None = None
+    install_on: date | None = None
+    note: str = Field("", max_length=4000)
+    payday_sale_id: int | None = None  # "Track job" on a Payday sale: the rest is filled in from the sale
+
+
+class JobEdit(BaseModel):
+    model_config = {"extra": "forbid"}
+    customer_name: str | None = Field(None, max_length=120)
+    customer_phone: str | None = Field(None, max_length=40)
+    customer_email: str | None = Field(None, max_length=160)
+    address: str | None = Field(None, max_length=200)
+    product: str | None = Field(None, max_length=200)
+    install_on: date | None = None
+    note: str | None = Field(None, max_length=4000)
+
+
+class JobInstalled(BaseModel):
+    installed_on: date
+
+
+class JobCancel(BaseModel):
+    reason: str = Field(..., max_length=80)
+
+
+class JobHold(BaseModel):
+    on_hold: bool
+
+
+class JobContact(BaseModel):
+    note: str = Field("", max_length=1000)
+
+
+class JobSettingsIn(BaseModel):
+    cancel_business_days: int = Field(3, ge=0, le=30)
+    unscheduled_days: int = Field(7, ge=1, le=90)
+    hold_days: int = Field(14, ge=1, le=180)
+    email_alerts: bool = True
+
+
+class JobMessage(BaseModel):
+    kind: Literal["question", "reschedule"]
+    text: str = Field(..., max_length=1000)
+    reply_to: str = Field("", max_length=160)
+
+
+def _job_view(settings: Settings, user: User, job: dict, today: date, sales: list[dict] | None = None) -> dict:
+    sales = sales if sales is not None else payday.list_sales(settings, user)
+    sale = next((s for s in sales if s["id"] == job.get("payday_sale_id")), None)
+    return care.enrich(job, today, care.get_prefs(settings, user.id), sale)
+
+
+@app.get("/v1/payday/jobs")
+def jobs_list(today: date | None = None, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    t = local_today(today)
+    prefs = care.get_prefs(settings, user.id)
+    out = care.board(care.list_jobs(settings, user), payday.list_sales(settings, user), t, prefs)
+    return {**out, "settings": prefs, "stages": care.STAGE_LABEL, "cancel_reasons": care.CANCEL_REASONS,
+            "free_open_jobs": None if user.pro else care.FREE_OPEN_JOBS}
+
+
+@app.post("/v1/payday/jobs")
+def jobs_create(body: JobIn, today: date | None = None, user: User = Depends(current_user),
+                settings: Settings = Depends(get_settings)) -> dict:
+    t = local_today(today)
+    sales = payday.list_sales(settings, user)
+    if not user.pro and care.open_count(care.list_jobs(settings, user), sales, t) >= care.FREE_OPEN_JOBS:
+        raise HTTPException(402, f"Free accounts can track {care.FREE_OPEN_JOBS} open jobs at a time. "
+                                 f"Upgrade to {billing.PLAN_NAME} for unlimited.")
+    prefs = care.get_prefs(settings, user.id)
+    if body.payday_sale_id:
+        sale = next((s for s in sales if s["id"] == body.payday_sale_id), None)
+        if not sale:
+            raise HTTPException(404, "Sale not found.")
+        job = care.job_from_sale(sale, prefs)
+    else:
+        raw = body.model_dump(mode="json")
+        job = care.clean_job({**raw, "signed_on": raw.get("signed_on") or t.isoformat()})
+        job["cancel_window_ends"] = care._iso(care.cancel_window_end(date.fromisoformat(job["signed_on"]),  # noqa: SLF001
+                                                                     int(prefs["cancel_business_days"])))
+    return _job_view(settings, user, care.create_job(settings, user, job), t, sales)
+
+
+@app.get("/v1/payday/jobs-settings")
+def jobs_settings_get(user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return care.get_prefs(settings, user.id)
+
+
+@app.put("/v1/payday/jobs-settings")
+def jobs_settings_put(body: JobSettingsIn, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    return care.save_prefs(settings, user.id, care.clean_settings(body.model_dump()))
+
+
+@app.get("/v1/payday/jobs/{job_id}")
+def jobs_get(job_id: int, today: date | None = None, user: User = Depends(current_user),
+             settings: Settings = Depends(get_settings)) -> dict:
+    job = care.get_job(settings, user, job_id)
+    return {**_job_view(settings, user, job, local_today(today)), "events": care.list_events(settings, user, job_id)}
+
+
+@app.put("/v1/payday/jobs/{job_id}")
+def jobs_update(job_id: int, body: JobEdit, today: date | None = None, user: User = Depends(current_user),
+                settings: Settings = Depends(get_settings)) -> dict:
+    before = care.get_job(settings, user, job_id)
+    fields = care.clean_job(body.model_dump(mode="json", exclude_unset=True), partial=True)
+    job = care.update_job(settings, user, job_id, fields) if fields else before
+    if "install_on" in fields and fields["install_on"] != before.get("install_on"):
+        care.add_event(settings, user, job_id, "scheduled", {"on": fields["install_on"], "was": before.get("install_on")})
+    return _job_view(settings, user, job, local_today(today))
+
+
+@app.post("/v1/payday/jobs/{job_id}/installed")
+def jobs_installed(job_id: int, body: JobInstalled, today: date | None = None, user: User = Depends(current_user),
+                   settings: Settings = Depends(get_settings)) -> dict:
+    """Installed: the Payday sale's install payment (and the ones after it) are re-dated from this day."""
+    t = local_today(today)
+    if body.installed_on > t:
+        raise HTTPException(422, "The install date can't be in the future. Set it as the scheduled date instead.")
+    job = care.get_job(settings, user, job_id)
+    if job.get("cancelled_on"):
+        raise HTTPException(409, "This job is cancelled. Reopen it first.")
+    job = care.update_job(settings, user, job_id, {"installed_on": body.installed_on.isoformat(), "on_hold": False})
+    if job.get("payday_sale_id"):
+        _sale_installed(settings, user, job["payday_sale_id"], body.installed_on)
+    care.add_event(settings, user, job_id, "installed", {"on": body.installed_on.isoformat()})
+    return _job_view(settings, user, job, t)
+
+
+@app.post("/v1/payday/jobs/{job_id}/cancel")
+def jobs_cancel(job_id: int, body: JobCancel, today: date | None = None, user: User = Depends(current_user),
+                settings: Settings = Depends(get_settings)) -> dict:
+    """Cancelled: the Payday sale is cancelled, or clawed back if any of it was already paid."""
+    t = local_today(today)
+    job = care.get_job(settings, user, job_id)
+    reason = body.reason.strip() or "Other"
+    job = care.update_job(settings, user, job_id, {"cancelled_on": t.isoformat(), "cancel_reason": reason})
+    care.add_event(settings, user, job_id, "cancelled", {"reason": reason})
+    if job.get("payday_sale_id"):
+        try:
+            sale = payday.get_sale(settings, user, job["payday_sale_id"])
+            status = care.cancel_status(sale, payday.list_payouts(settings, user, sale["id"]))
+            if sale["status"] != status:
+                _save_sale(settings, user, sale["id"], payday.clean_sale({**sale, "status": status}))
+        except HTTPException as exc:
+            if exc.status_code != 404:  # a deleted sale: nothing to cancel
+                raise
+    return _job_view(settings, user, job, t)
+
+
+@app.post("/v1/payday/jobs/{job_id}/reopen")
+def jobs_reopen(job_id: int, today: date | None = None, user: User = Depends(current_user),
+                settings: Settings = Depends(get_settings)) -> dict:
+    """Undo a cancel. The Payday sale goes back to waiting on pay if it was cancelled (clawbacks stay: the money left)."""
+    job = care.update_job(settings, user, job_id, {"cancelled_on": None, "cancel_reason": None})
+    care.add_event(settings, user, job_id, "reopened")
+    if job.get("payday_sale_id"):
+        try:
+            sale = payday.get_sale(settings, user, job["payday_sale_id"])
+            if sale["status"] == "cancelled":
+                _save_sale(settings, user, sale["id"], payday.clean_sale({**sale, "status": "pending"}))
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+    return _job_view(settings, user, job, local_today(today))
+
+
+@app.post("/v1/payday/jobs/{job_id}/hold")
+def jobs_hold(job_id: int, body: JobHold, today: date | None = None, user: User = Depends(current_user),
+              settings: Settings = Depends(get_settings)) -> dict:
+    job = care.update_job(settings, user, job_id, {"on_hold": body.on_hold, "held_at": care.now_iso() if body.on_hold else None})
+    care.add_event(settings, user, job_id, "hold" if body.on_hold else "resume")
+    return _job_view(settings, user, job, local_today(today))
+
+
+@app.post("/v1/payday/jobs/{job_id}/contact")
+def jobs_contact(job_id: int, body: JobContact, today: date | None = None, user: User = Depends(current_user),
+                 settings: Settings = Depends(get_settings)) -> dict:
+    """The rep checked in with the customer (and answered anything they asked on the status page)."""
+    job = care.update_job(settings, user, job_id, {"last_contact_at": care.now_iso()})
+    care.add_event(settings, user, job_id, "contact", {"note": body.note.strip()} if body.note.strip() else {})
+    return _job_view(settings, user, job, local_today(today))
+
+
+@app.post("/v1/payday/jobs/{job_id}/link-sent")
+def jobs_link_sent(job_id: int, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    care.get_job(settings, user, job_id)
+    care.add_event(settings, user, job_id, "link_sent")
+    return {"ok": True}
+
+
+@app.delete("/v1/payday/jobs/{job_id}")
+def jobs_delete(job_id: int, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    """Stop tracking the job. The Payday sale stays as it is."""
+    care.delete_job(settings, user, job_id)
+    return {"deleted": job_id}
+
+
+@app.get("/v1/public/job/{code}")
+def job_public(code: str, request: Request, settings: Settings = Depends(get_settings)) -> dict:
+    limits.limit(f"job-view:{_client_ip(request)}", 240, 3600, "Too many requests. Try again later.")
+    job = care.by_code(settings, code)
+    care.mark_seen(settings, code)
+    return care.public_view(job, closer_mod.get_profile(settings, job["owner_user_id"]))
+
+
+@app.post("/v1/public/job/{code}/message")
+def job_public_message(code: str, body: JobMessage, request: Request, settings: Settings = Depends(get_settings)) -> dict:
+    """A question or reschedule request from the customer: saved on the job and emailed to the rep."""
+    limits.limit(f"job-msg:{_client_ip(request)}", 5, 3600, "Too many messages. Call your rep instead.")
+    limits.limit(f"job-msg-code:{code}", 10, 86400, "Too many messages today. Call your rep instead.")
+    job = care.by_code(settings, code)
+    if job.get("cancelled_on"):
+        raise HTTPException(409, "This job was cancelled. Call your rep if that's a mistake.")
+    msg = care.clean_message(body.model_dump())
+    care.record_message(settings, job, msg)
+    sent = False
+    if job.get("owner_email"):
+        subject, text, html_body = care.message_email(job, msg)
+        try:
+            digest.send_email(settings, job["owner_email"], subject, text, html_body)
+            sent = True
+        except Exception as exc:  # noqa: BLE001 — it's saved on the job either way
+            log.warning("Job message email failed: %s", getattr(exc, "detail", exc))
+    return {"ok": True, "emailed": sent}
 
 
 @app.delete("/v1/payday/sales/{sale_id}")

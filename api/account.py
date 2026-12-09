@@ -21,6 +21,9 @@ PERSONAL_TABLES = [
     ("visit_events", "owner_user_id"),
     ("saved_routes", "owner_user_id"),
     ("pipeline_entries", "owner_user_id"),
+    ("aftercare_events", "owner_user_id"),  # Payday Jobs: a job's history, before the job
+    ("aftercare_jobs", "owner_user_id"),
+    ("aftercare_settings", "user_id"),
     ("payday_payouts", "owner_user_id"),   # a sale's scheduled payments, before the sale
     ("payday_sales", "owner_user_id"),
     ("payday_rules", "owner_user_id"),

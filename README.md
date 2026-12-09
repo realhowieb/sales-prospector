@@ -87,6 +87,19 @@ It's a rep's own record of what they're owed, kept apart from the company's numb
 - **Install dates**: "Installed" on a sale (or "Installed today" on the timeline) records the real install
   date; the install payment and the ones after it are re-dated from it. Needs
   [`migrations/030_payday_installed.sql`](migrations/030_payday_installed.sql).
+- **Jobs** (`/jobs/`, "Aftercare"): every sold job from signed to installed and safe from clawback. A quote signed
+  in Closer becomes a job on its own; a Payday sale gets one from **Track job** on the Sales page; or add one by hand.
+  The stage comes from the job's dates: Cooling-off (until the cancel window ends, default 3 business days, Monday to
+  Saturday) → Needs scheduling → Scheduled → Installed → Safe (past the sale's clawback window), plus On hold and
+  Cancelled. Simple rules flag jobs likely to cancel (no check-in during cooling-off, no install date after 7 days,
+  install date passed, on hold too long, a customer question unanswered), with the commission at stake. **Mark
+  installed** sets the sale's install date (its payouts re-date); **Cancel** cancels the sale, or claws it back if any of
+  it was paid; marking a sale installed or cancelled on the Sales page updates its job too. Each job has a customer
+  status page with no sign-in, `payday.hsfinest.com/s/?c=CODE`, branded with the rep's Closer company and showing no
+  money; customers can send a question or ask to reschedule, which emails the rep. A morning email (from the daily job,
+  only when something new needs the rep; off switch on the Jobs page). Free accounts: 5 open jobs. Logic and tests:
+  `api/aftercare.py`, `tests/test_aftercare.py`. Needs [`migrations/038_aftercare.sql`](migrations/038_aftercare.sql);
+  before it's run, the rest of Payday works and Closer skips making jobs.
 Logic and tests: `api/payday_rules.py`, `tests/test_payday_rules.py`. Needs
 [`migrations/029_payday_payouts.sql`](migrations/029_payday_payouts.sql). Before it's run, Payday keeps
 working without rules.

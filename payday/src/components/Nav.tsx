@@ -12,6 +12,7 @@ import HsfMark from "./HsfMark";
 const LINKS = [
   { href: "/", label: "Dashboard" },
   { href: "/sales/", label: "Sales" },
+  { href: "/jobs/", label: "Jobs" },
   { href: "/rules/", label: "Payout rules" },
   { href: "/audit/", label: "Paycheck audit" },
   { href: "/settings/", label: "Goal & taxes" },
@@ -21,7 +22,7 @@ export default function Nav() {
   const session = useSession();
   const pathname = usePathname() ?? "/";
   const { pro, loaded } = usePlan();
-  if (!session) return null;
+  if (!session || pathname.startsWith("/s/")) return null;  // the customer status page stands alone
   return (
     <header className="topbar">
       <Link href="/" className="brand">

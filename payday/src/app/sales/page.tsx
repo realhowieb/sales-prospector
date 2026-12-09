@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import SaleForm from "@/components/SaleForm";
-import { api, day, moneyExact, STATUS_LABEL, today, type Payout, type Sale, type SaleInput, type Status } from "@/lib/api";
+import { api, day, moneyExact, STATUS_LABEL, today, type Job, type JobBoard, type Payout, type Sale, type SaleInput, type Status } from "@/lib/api";
 
 type Filter = "all" | Status;
 
@@ -22,6 +23,7 @@ export default function Sales() {
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<number | null>(null);
   const [installing, setInstalling] = useState<{ id: number; on: string } | null>(null);
+  const [jobBySale, setJobBySale] = useState<Record<number, Job> | null>(null);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -31,6 +33,10 @@ export default function Sales() {
       for (const p of r.payouts ?? []) (bySale[p.sale_id] ??= []).push(p);
       setPayouts(bySale);
       setSales(r.sales);
+      // Which sales have a job on the Jobs tab (null before migration 038: no Track job buttons).
+      api<JobBoard>("/v1/payday/jobs", { query: { today: today() } })
+        .then((b) => setJobBySale(Object.fromEntries(b.jobs.filter((j) => j.payday_sale_id).map((j) => [j.payday_sale_id!, j]))))
+        .catch(() => setJobBySale(null));
     } catch (err) {
       setError((err as Error).message);
     }
@@ -73,6 +79,16 @@ export default function Sales() {
       await api(`/v1/payday/sales/${saleId}/installed`, { method: "POST", body: { installed_on: on } });
       setInstalling(null);
       await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  /** Start tracking this sale on the Jobs tab (signed to installed). */
+  const trackJob = async (sale: Sale) => {
+    try {
+      const j = await api<Job>("/v1/payday/jobs", { method: "POST", query: { today: today() }, body: { payday_sale_id: sale.id } });
+      location.assign(`/jobs/?job=${j.id}`);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -184,6 +200,11 @@ export default function Sales() {
                           <a className="button small ghost" title="Send this customer a referral link (Referrals by HS Finest)"
                             href={`https://firstknock.hsfinest.com/referrals/?customer=${encodeURIComponent(s.customer)}`}>Ask for referrals</a>
                         )}
+                        {jobBySale && (jobBySale[s.id] ? (
+                          <Link className="button small ghost" href={`/jobs/?job=${jobBySale[s.id].id}`} title="Open this sale's job">Job: {jobBySale[s.id].stage_label}</Link>
+                        ) : s.status === "pending" && (
+                          <button className="small ghost" onClick={() => trackJob(s)} title="Track it from signed to installed on the Jobs tab">Track job</button>
+                        ))}
                         <button className="small ghost" onClick={() => setEditing(s.id)}>Edit</button>
                         <button className="small ghost" onClick={() => remove(s)} aria-label="Delete">✕</button>
                       </div>

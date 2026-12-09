@@ -146,9 +146,11 @@ class DigestApiTests(unittest.TestCase):
                 mock.patch.object(payday_alerts, "run_all", return_value={"sent": 1}) as late, \
                 mock.patch("api.spots.run_alerts", return_value={"sent": 0}), \
                 mock.patch("api.booked.send_reminders", return_value={"sent": 0}), \
-                mock.patch("api.tolls.send_reminders", return_value={"emailed": 0}):
+                mock.patch("api.tolls.send_reminders", return_value={"emailed": 0}), \
+                mock.patch("api.aftercare.run_all", return_value={"sent": 2}):
             r = self.client.post("/internal/digest/run", headers={"X-Digest-Secret": "s3cret"})
-        self.assertEqual(r.json(), {"sent": 0, "payday_late": {"sent": 1}, "booked": {"sent": 0}, "tolls": {"emailed": 0}, "spots": {"sent": 0}})
+        self.assertEqual(r.json(), {"sent": 0, "payday_late": {"sent": 1}, "jobs": {"sent": 2}, "booked": {"sent": 0},
+                                    "tolls": {"emailed": 0}, "spots": {"sent": 0}})
         run.assert_called_once()
         late.assert_called_once()
 
