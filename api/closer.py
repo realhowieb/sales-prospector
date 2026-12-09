@@ -193,15 +193,21 @@ def signed_day(q: dict) -> date:
     return at.astimezone(ZoneInfo("America/Los_Angeles")).date()
 
 
-def emails(q: dict, profile: dict, link: str) -> dict:
+def emails(q: dict, profile: dict, link: str, status_url: str | None = None) -> dict:
+    """The customer's copy (with their install status page, when Payday Jobs made one) and the rep's heads-up."""
     who = profile.get("rep_name") or "your rep"
     company = profile.get("company") or ""
     subj = f"Your signed quote{f' with {company}' if company else ''}"
     sign_off = who + (f", {company}" if company else "") + (f" · {profile['phone']}" if profile.get("phone") else "")
     text = (f"Hi {q['customer_name'].split()[0]},\n\nThanks for signing “{q.get('title')}” (${q.get('total'):,.2f}). "
-            f"Your copy, with your signature, is here:\n{link}\n\n{sign_off}\n")
+            f"Your copy, with your signature, is here:\n{link}\n\n"
+            + (f"Check where your install stands anytime, or send {who} a question:\n{status_url}\n\n" if status_url else "")
+            + f"{sign_off}\n")
     body = (f"<p>Hi {html.escape(q['customer_name'].split()[0])},</p><p>Thanks for signing <b>{html.escape(q.get('title') or '')}</b> "
             f"(${q.get('total'):,.2f}).</p><p><a href=\"{html.escape(link)}\">See your signed copy</a></p>"
+            + (f"<p>Check where your install stands anytime, or send {html.escape(who)} a question: "
+               f"<a href=\"{html.escape(status_url)}\">Your install status</a></p>" if status_url else "")
+            + 
             f"<p>{html.escape(who)}{html.escape(f', {company}' if company else '')}</p>")
     rep_subj = f"Signed: {q['customer_name']}, ${q.get('total'):,.2f}"
     rep_text = (f"{q['customer_name']} signed “{q.get('title')}” for ${q.get('total'):,.2f}.\n"
@@ -359,9 +365,11 @@ def _send(settings: Settings, to: str, subject: str, text: str, body: str) -> bo
         return False
 
 
-def sign(settings: Settings, code: str, name: str, signature: str, ip: str, now: datetime | None = None) -> tuple[dict, User]:
+def sign(settings: Settings, code: str, name: str, signature: str, ip: str, now: datetime | None = None,
+         after=None) -> tuple[dict, User]:
     """Sign a quote: store the signature and fingerprint, mark the lead Won and email both sides.
-    Returns the signed quote and its owner (main.py logs the Payday sale for them)."""
+    `after(quote, owner)` runs before the emails (main.py logs the Payday sale and starts the job there) and may
+    return the customer's install status link, which goes in their email. Returns the signed quote and its owner."""
     now = now or datetime.now(timezone.utc)
     q = by_code(settings, code)
     if q["status"] == "signed":
@@ -392,7 +400,13 @@ def sign(settings: Settings, code: str, name: str, signature: str, ip: str, now:
             q["prospect_id"] = prospect_id
     except Exception as exc:  # noqa: BLE001 — the signature stands even if the pipeline is unreachable
         log.warning("Closer: lead not marked Won: %s", getattr(exc, "detail", exc))
-    mail = emails(q, profile, f"{CLOSER_URL}/q/?c={code}")
+    status_url = None
+    if after:
+        try:
+            status_url = after(q, owner)
+        except Exception as exc:  # noqa: BLE001 — the signature and emails go ahead without it
+            log.warning("Closer: after-signing step failed: %s", getattr(exc, "detail", exc))
+    mail = emails(q, profile, f"{CLOSER_URL}/q/?c={code}", status_url)
     if q.get("customer_email"):
         _send(settings, *mail["customer"])
     if owner.email:

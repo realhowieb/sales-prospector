@@ -9,7 +9,7 @@ try:
 
     import api.main as main
     from api import closer as c
-    from api import booked, limits, payday, pipeline
+    from api import aftercare, booked, limits, payday, pipeline
     from api.auth import User, current_user, get_settings
     from api.settings import Settings
 
@@ -117,7 +117,9 @@ class CloserRouteTests(unittest.TestCase):
                 mock.patch.object(pipeline, "upsert_entry") as upsert, mock.patch.object(c, "_send", return_value=True) as send, \
                 mock.patch.object(booked, "owner_is_pro", return_value=True), mock.patch.object(payday, "list_rules", return_value=[rule]), \
                 mock.patch.object(payday, "get_rule", return_value=rule), \
-                mock.patch.object(payday, "create_sale", return_value={"id": 77}) as create, mock.patch.object(payday, "add_payouts") as payouts:
+                mock.patch.object(payday, "create_sale", return_value={"id": 77}) as create, mock.patch.object(payday, "add_payouts") as payouts, \
+                mock.patch.object(aftercare, "get_prefs", return_value=dict(aftercare.DEFAULT_SETTINGS)), \
+                mock.patch.object(aftercare, "create_job", return_value={"id": 5, "status_code": "k" * 16}) as job:
             res = self.client.post(f"/v1/public/quote/{CODE}/sign", json={"name": "Maria Lopez", "signature": PNG, "agree": True})
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(res.json()["status"], "signed")
@@ -132,6 +134,17 @@ class CloserRouteTests(unittest.TestCase):
         self.assertEqual([p["amount"] for p in payouts.call_args.args[3]], [600, 600])
         self.assertEqual({"json": {"payday_sale_id": 77}}.items() <= patch.call_args_list[-1].kwargs.items(), True)
         self.assertEqual([x.args[1] for x in send.call_args_list], ["maria@example.com", "rep@example.com"])
+        self.assertEqual(job.call_args.args[2]["payday_sale_id"], 77)
+        _, _, _, text, body = send.call_args_list[0].args   # the customer's email has their install status link
+        self.assertIn("/s/?c=" + "k" * 16, text)
+        self.assertIn("Your install status", body)
+        self.assertNotIn("/s/?c=", send.call_args_list[1].args[3])   # not the rep's
+
+    def test_email_without_a_job_has_no_status_link(self):
+        mail = c.emails(quote(), dict(c.DEFAULT_PROFILE), "https://closer.example/q/?c=x")
+        self.assertNotIn("where your install stands", mail["customer"][2])
+        mail = c.emails(quote(), {**c.DEFAULT_PROFILE, "rep_name": "Howie"}, "https://closer.example/q/?c=x", "https://payday.example/s/?c=y")
+        self.assertIn("send Howie a question:\nhttps://payday.example/s/?c=y", mail["customer"][2])
 
     def test_sign_needs_agreement_name_and_fresh_quote(self):
         with mock.patch.object(c, "by_code", return_value=quote()):
@@ -148,10 +161,14 @@ class CloserRouteTests(unittest.TestCase):
                 mock.patch.object(c.requests, "patch", return_value=signed), mock.patch.object(c, "_existing_lead", return_value=None), \
                 mock.patch.object(pipeline, "upsert_entry"), mock.patch.object(c, "_send", return_value=True), \
                 mock.patch.object(booked, "owner_is_pro", return_value=False), \
-                mock.patch.object(payday, "count_logged_since", return_value=999), mock.patch.object(payday, "create_sale") as create:
+                mock.patch.object(payday, "count_logged_since", return_value=999), mock.patch.object(payday, "create_sale") as create, \
+                mock.patch.object(aftercare, "list_jobs", return_value=[]), mock.patch.object(payday, "list_sales", return_value=[]), \
+                mock.patch.object(aftercare, "get_prefs", return_value=dict(aftercare.DEFAULT_SETTINGS)), \
+                mock.patch.object(aftercare, "create_job", return_value={"id": 5, "status_code": "k" * 16}) as job:
             res = self.client.post(f"/v1/public/quote/{CODE}/sign", json={"name": "Maria", "signature": PNG, "agree": True})
         self.assertEqual(res.status_code, 200)
         create.assert_not_called()
+        self.assertIsNone(job.call_args.args[2]["payday_sale_id"])   # the job still starts, with no sale to pay out on
 
     def test_bad_code_is_404(self):
         self.assertEqual(self.client.get("/v1/public/quote/nope").status_code, 404)
