@@ -103,6 +103,22 @@ export type Row = {
 };
 export type Board = { period: Period; start: string; end: string; metric: Metric; rows: Row[]; totals: Partial<Record<Metric, number>> };
 
+export type TeamJob = {
+  id: number; rep: string; rep_id: string; customer_name: string; product: string; stage: string; stage_label: string;
+  next_step: string | null; risks: string[]; commission: number | null; signed_on: string | null; install_on: string | null;
+  days_since_signed: number | null;
+};
+export type TeamJobRep = {
+  user_id: string; name: string; open: number; at_risk: number; at_risk_commission: number; signed: number; cancelled: number;
+  installed: number; cancel_rate: number | null; avg_days_to_install: number | null;
+};
+export type TeamJobs = {
+  window_days: number; since: string;
+  totals: { open: number; at_risk: number; at_risk_commission: number; signed: number; cancelled: number;
+            cancel_rate: number | null; avg_days_to_install: number | null; tracking: number };
+  reps: TeamJobRep[]; at_risk: TeamJob[]; cancel_reasons: { reason: string; count: number }[];
+};
+
 export type Contest = {
   id: number; title: string; metric: Metric; starts_on: string; ends_on: string; prize: string;
   status?: "upcoming" | "live" | "ended";

@@ -47,7 +47,7 @@ POST /v1/payday/jobs/{id}/installed|cancel|reopen|hold|contact|link-sent|referra
 GET /v1/public/job/{code} · POST /v1/public/job/{code}/message   the customer's install status page (no sign-in)
 Crew (crew.hsfinest.com, teams for sales managers):
 GET/POST/PUT/DELETE /v1/crew · POST /v1/crew/join · POST /v1/crew/leave · POST /v1/crew/code
-PUT/DELETE /v1/crew/members/{user_id} · GET /v1/crew/leaderboard?period=today|week|month&metric=…
+PUT/DELETE /v1/crew/members/{user_id} · GET /v1/crew/leaderboard?period=today|week|month&metric=… · GET /v1/crew/jobs
 GET/POST /v1/crew/contests · DELETE /v1/crew/contests/{id}
 POST /v1/crew/billing/checkout · POST /v1/crew/billing/portal   HS Finest Sales Team plan (managers)
 POST /internal/digest/run            daily scheduler (X-Digest-Secret header): lead emails, Payday late-payment emails,
@@ -2467,6 +2467,17 @@ def crew_leaderboard(period: str = "week", metric: str = "closes", today: date |
     stats = crew.score(ids, pipeline_rows, sales, start, end, visits.list_visits(settings, ids, start))
     return {"period": period, "start": start.isoformat(), "end": end.isoformat(), "metric": metric,
             "rows": crew.leaderboard(members, stats, metric, manager), "totals": crew.totals(stats, manager)}
+
+
+@app.get("/v1/crew/jobs")
+def crew_jobs(today: date | None = None, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    """Managers: the team's Payday Jobs (jobs at risk, cancel rate and days to install by rep, why jobs cancel)."""
+    me = _crew_manager(settings, user)
+    t = local_today(today)
+    members = crew.list_members(settings, me["team_id"])
+    ids = [m["user_id"] for m in members]
+    jobs = care.team_jobs(settings, ids, t - timedelta(days=crew.JOB_WINDOW_DAYS))
+    return crew.job_report(members, jobs, care.team_sales(settings, ids), care.team_prefs(settings, ids), t)
 
 
 @app.get("/v1/crew/contests")

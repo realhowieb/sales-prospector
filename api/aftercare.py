@@ -656,6 +656,52 @@ def list_events(settings: Settings, user: User, job_id: int) -> list[dict]:
     return r.json()
 
 
+def _in(ids: list[str]) -> str:
+    return f"in.({','.join(ids)})"
+
+
+def team_jobs(settings: Settings, owner_ids: list[str], since: date) -> list[dict]:
+    """Crew's manager view: the team's open jobs plus any signed, installed or cancelled since `since`."""
+    if not owner_ids:
+        return []
+    s = since.isoformat()
+    r = _with_fields(lambda fields: requests.get(
+        _url(settings, "aftercare_jobs"), headers=_headers(settings),
+        params={"select": fields + ",owner_user_id", "owner_user_id": _in(owner_ids),
+                "or": f"(cancelled_on.is.null,signed_on.gte.{s},cancelled_on.gte.{s})", "limit": "20000"}, timeout=30))
+    if r.status_code in (404, 400) and "aftercare_jobs" in r.text:  # migration 038 not run: no jobs yet
+        return []
+    _check(r)
+    return r.json()
+
+
+def team_prefs(settings: Settings, owner_ids: list[str]) -> dict[str, dict]:
+    """Each rep's Jobs settings (thresholds, trade), defaults for reps who never saved any."""
+    if not owner_ids:
+        return {}
+    cols = "user_id,cancel_business_days,unscheduled_days,hold_days,email_alerts"
+    for extra, _keys in _SETTINGS_TIERS:
+        r = requests.get(_url(settings, "aftercare_settings"), headers=_headers(settings),
+                         params={"select": cols + extra, "user_id": _in(owner_ids)}, timeout=20)
+        if not _missing_column(r):
+            break
+    rows = r.json() if r.status_code < 400 else []
+    saved = {row.pop("user_id"): row for row in rows}
+    return {o: {**DEFAULT_SETTINGS, **saved.get(o, {})} for o in owner_ids}
+
+
+def team_sales(settings: Settings, owner_ids: list[str]) -> list[dict]:
+    """The Payday sale fields the job math needs (commission at stake, clawback window)."""
+    if not owner_ids:
+        return []
+    for fields in ("id,owner_user_id,commission,status,sold_on,clawback_days", "id,owner_user_id,commission,status,sold_on"):
+        r = requests.get(_url(settings, "payday_sales"), headers=_headers(settings),
+                         params={"select": fields, "owner_user_id": _in(owner_ids), "limit": "20000"}, timeout=30)
+        if r.status_code != 400:
+            break
+    return r.json() if r.status_code < 400 else []
+
+
 def by_code(settings: Settings, code: str) -> dict:
     broken = HTTPException(404, "This status link isn't working. Ask the person who sent it for a new one.")
     if not CODE_RE.match(code or ""):
