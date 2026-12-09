@@ -56,6 +56,16 @@ function Details({ r }: { r: Row }) {
   );
 }
 
+/** "3 hours ago" / "yesterday" for when older map results were fetched. */
+function ago(iso: string): string {
+  const mins = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 60) return `${mins} minute${mins === 1 ? "" : "s"} ago`;
+  const h = Math.round(mins / 60);
+  if (h < 24) return `${h} hour${h === 1 ? "" : "s"} ago`;
+  const d = Math.round(h / 24);
+  return d === 1 ? "yesterday" : `${d} days ago`;
+}
+
 export default function Discover() {
   const [opts, setOpts] = useState<Options | null>(null);
   const [metro, setMetro] = useState("");
@@ -66,6 +76,7 @@ export default function Discover() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [total, setTotal] = useState(0);
   const [limited, setLimited] = useState(false);
+  const [stale, setStale] = useState<string | null>(null);   // the map servers were busy: when these results are from
   const [label, setLabel] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -100,7 +111,7 @@ export default function Discover() {
         at = await whereAmI();
         setHere(at);
       } else setHere(null);
-      const res = await api<{ area: string; prospects: Row[]; count: number; limited?: boolean }>("/v1/discover", {
+      const res = await api<{ area: string; prospects: Row[]; count: number; limited?: boolean; stale_since?: string | null }>("/v1/discover", {
         query: at ? { categories: cats.join(","), profile, cap, lat: at.lat, lon: at.lon, radius_mi: radius }
           : { metro, area, categories: cats.join(","), profile, cap },
       });
@@ -108,6 +119,7 @@ export default function Discover() {
       setRows(res.prospects);
       setTotal(res.count);
       setLimited(Boolean(res.limited));
+      setStale(res.stale_since ?? null);
       setLabel(res.area);
     } catch (e) {
       setError((e as Error).message);
@@ -194,6 +206,7 @@ export default function Discover() {
       </div>
       {loading && <div className="notice info">Searching OpenStreetMap — can take up to a minute when the free map servers are busy…</div>}
       {error && <div className="notice error">{error}</div>}
+      {stale && !loading && <div className="notice info">The free map servers are busy right now, so these are the results from {ago(stale)}. New businesses since then won&apos;t show until they&apos;re back.</div>}
       {rows && (
         <>
           <div className="filters">

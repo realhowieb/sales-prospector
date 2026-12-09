@@ -89,7 +89,7 @@ from api import closer as closer_mod
 from api import pipeline as pipe
 from api.auth import User, current_user, get_settings
 from api import cache
-from api.cache import cached
+from api.cache import cached, cached_or_stale
 from api.settings import Settings, load_settings
 
 log = logging.getLogger("api")
@@ -286,13 +286,24 @@ def _permit_rows(cities: tuple[str, ...], days: int, include_minor: bool = False
     return sorted(rows, key=lambda r: (r["Score"], r["Opened"]), reverse=True)
 
 
-def _new_on_map_rows(cities: tuple[str, ...], days: int) -> list[dict]:
+def _new_on_map(cities: tuple[str, ...], days: int) -> tuple[list[dict], float | None]:
+    """New map listings in these cities, and when they were fetched if the map servers were busy (else None)."""
     def compute():
         since = date.today() - timedelta(days=days)
         query = trigger_leads.osm_new_query(territory_bbox(cities), since)
         return trigger_leads.parse_new_on_map(overpass(query, trigger_leads.NEW_ON_MAP_MIRRORS), hide_chains=False)
 
-    return in_territory(cached(("newmap", cities, days), 12 * 3600, compute), cities)
+    rows, stale = cached_or_stale(("newmap", cities, days), 12 * 3600, compute)
+    return in_territory(rows, cities), stale
+
+
+def _new_on_map_rows(cities: tuple[str, ...], days: int) -> list[dict]:
+    return _new_on_map(cities, days)[0]
+
+
+def stale_label(fetched_at: float | None) -> str | None:
+    """When busy map servers mean older results are shown: when those were fetched (ISO), else None."""
+    return datetime.fromtimestamp(fetched_at, timezone.utc).isoformat() if fetched_at else None
 
 
 def in_territory(rows: list[dict], cities: tuple[str, ...]) -> list[dict]:
@@ -474,11 +485,16 @@ TODAY_LOADERS = {
 def today_feed(source: Literal["permits", "licenses", "news", "map"], cities: tuple[str, ...] = Depends(parse_cities),
                trade: str = trades.DEFAULT_TRADE, today: date | None = None, user: User = Depends(current_user)) -> dict:
     day = local_today(today)
-    rows = trades.rescore(source, [dict(r) for r in TODAY_LOADERS[source](cities)], trade)
+    stale = None
+    if source == "map":
+        loaded, stale = _new_on_map(cities, 60)
+    else:
+        loaded = TODAY_LOADERS[source](cities)
+    rows = trades.rescore(source, [dict(r) for r in loaded], trade)
     items = today_mod.feed(source, rows, day)  # finished permits (they've moved in) are left out
     shown, limited = billing.limit_rows(items, user.pro)
     covered = [c for c in cities if c in permits.COVERED_CITIES] if source == "permits" else None
-    return {"source": source, "count": len(items), "items": shown, "limited": limited, "covered": covered}
+    return {"source": source, "count": len(items), "items": shown, "limited": limited, "covered": covered, "stale_since": stale_label(stale)}
 
 
 # --------------------------------------------------------------------------- #
@@ -657,7 +673,7 @@ def phones_lookup(body: PhoneLookupIn, user: User = Depends(current_user)) -> di
     if box:
         try:
             q = phones_mod.phone_query(tuple(round(x, 3) for x in box))
-            found.update(phones_mod.match_osm(leads, cached(("phones", q), 24 * 3600, lambda: overpass(q))))
+            found.update(phones_mod.match_osm(leads, cached_or_stale(("phones", q), 24 * 3600, lambda: overpass(q))[0]))
         except HTTPException:
             pass   # the map servers are busy: the web step can still help
     left = [l for l in leads if not (found.get(l["id"], {}).get("phone") or l["id"] in has_phone)]
@@ -1259,7 +1275,7 @@ def discover(metro: str = "", area: str = "", categories: str = Query(..., descr
     else:
         raise HTTPException(422, "Pick a metro or type an area.")
     query = discover_core.build_query(bbox, cats, cap)
-    elements = cached(("discover", query), 3600, lambda: discover_fetch(query))
+    elements, stale = cached_or_stale(("discover", query), 3600, lambda: discover_fetch(query))
     rows = discover_core.parse_listings(elements, profile)
     if not near and area.strip():
         # A city's map rectangle reaches into its neighbors (Palo Alto's covers downtown Mountain View): when a
@@ -1277,7 +1293,7 @@ def discover(metro: str = "", area: str = "", categories: str = Query(..., descr
         r["pitch"] = t["pitch"].get(bucket, t["pitch"].get("other", ""))
         r["opener"] = trades.opener(trade, bucket, established=True)
     shown, limited = billing.limit_rows(rows, user.pro)
-    return {"area": label, "count": len(rows), "prospects": shown, "limited": limited}
+    return {"area": label, "count": len(rows), "prospects": shown, "limited": limited, "stale_since": stale_label(stale)}
 
 
 class PipelineEntry(BaseModel):
