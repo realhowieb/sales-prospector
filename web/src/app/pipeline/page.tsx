@@ -5,6 +5,7 @@ import Link from "next/link";
 import AddLead from "@/components/AddLead";
 import ImportLeads from "@/components/ImportLeads";
 import PipelineTabs from "@/components/PipelineTabs";
+import QuickNote from "@/components/QuickNote";
 import { api, ApiError, downloadCsv, parseCsv, toCsv, type Options, type PipelineEntry } from "@/lib/api";
 import { PAYDAY_URL } from "@/lib/planData";
 import { addressAt, addressFromNote, buildIcs, downloadFile, localDate, visitFields, VISITS } from "@/lib/field";
@@ -46,6 +47,9 @@ export default function Pipeline() {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [saving, setSaving] = useState<string>("");
+  const [noteFor, setNoteFor] = useState<{ id: string; why: string } | null>(null);
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
   const fileRef = useRef<HTMLInputElement>(null);
   const movedRef = useRef<Set<string>>(new Set()); // leads whose address was edited: forget the old map spot
   const today = localDate();
@@ -155,14 +159,24 @@ export default function Pipeline() {
     }
   }
 
-  const logVisit = (e: PipelineEntry, v: (typeof VISITS)[number]) =>
-    save(e, {
+  const logVisit = async (e: PipelineEntry, v: (typeof VISITS)[number]) => {
+    const ok = await save(e, {
       outcome: v.label,
       last_contacted: today,
       next_follow_up: v.days === null ? null : localDate(v.days),
       stage: v.stage ? v.stage(e.stage) : e.stage,
       note: `${today} · Visit: ${v.label}${e.note ? `\n${e.note}` : ""}`,
     }, visitFields(v, "pipeline"));
+    // Someone came to the door and it's still a lead: jot down who to ask for and what's next while it's fresh.
+    if (ok && (v.label === "Talked to owner" || v.label === "Come back")) setNoteFor({ id: e.prospect_id, why: v.label });
+  };
+
+  /** Save a quick note: its line goes on top of the lead's note; the follow-up date is set (or cleared). */
+  async function saveQuickNote(id: string, line: string, followUp: string | null) {
+    const cur = (entriesRef.current ?? []).find((x) => x.prospect_id === id);
+    if (!cur) return false;
+    return save(cur, { note: line ? `${line}${cur.note ? `\n${cur.note}` : ""}`.slice(0, 4000) : cur.note, next_follow_up: followUp });
+  }
 
   function exportCalendar() {
     const open = (entries ?? []).filter((e) => e.next_follow_up && e.stage !== "Won" && e.stage !== "Passed");
@@ -180,12 +194,14 @@ export default function Pipeline() {
     setInfo(`Downloaded ${open.length} follow-up${open.length === 1 ? "" : "s"}. Open the file to add them to your calendar; download again after changes (Apple and Outlook update the same events).`);
   }
 
-  const logCall = (e: PipelineEntry) =>
-    save(e, {
+  const logCall = async (e: PipelineEntry) => {
+    const ok = await save(e, {
       call_attempts: (e.call_attempts ?? 0) + 1,
       last_contacted: today,
       stage: e.stage === "New lead" ? "Contacted" : e.stage,
     });
+    if (ok) setNoteFor({ id: e.prospect_id, why: "Logged a call" });
+  };
 
   async function remove(id: string) {
     if (!confirm("Remove this lead from your pipeline?")) return;
@@ -404,6 +420,7 @@ export default function Pipeline() {
                   <div className="row">
                     <button disabled={saving === e.prospect_id} onClick={() => save(e)}>{saving === e.prospect_id ? "Saving…" : "Save"}</button>
                     <button className="ghost" disabled={saving === e.prospect_id} onClick={() => logCall(e)}>Log call</button>
+                    <button className="ghost" onClick={() => setNoteFor({ id: e.prospect_id, why: "A note on this lead" })}>📝 Quick note</button>
                     {e.stage === "Won" && (
                       <button className="ghost" disabled={saving === e.prospect_id} title="Save, then log the commission in Payday"
                         onClick={async () => { if (await save(e)) location.assign(`${PAYDAY_URL}/?won=${encodeURIComponent(e.prospect_id)}&customer=${encodeURIComponent(e.name || "")}`); }}>
@@ -429,6 +446,13 @@ export default function Pipeline() {
           </div>
         </>
       )}
+      {noteFor && (() => {
+        const e = (entries ?? []).find((x) => x.prospect_id === noteFor.id);
+        return e ? (
+          <QuickNote key={noteFor.id} business={e.name || e.prospect_id} why={noteFor.why} followUp={e.next_follow_up}
+            onSave={(line, follow) => saveQuickNote(noteFor.id, line, follow)} onClose={() => setNoteFor(null)} />
+        ) : null;
+      })()}
     </div>
   );
 }

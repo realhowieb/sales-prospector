@@ -555,3 +555,12 @@ button.big { font-size: 1.05rem; padding: 12px 18px; }
 .open-state.closed-now, .open-state.closed-today { background: var(--bar); color: var(--muted); }
 .when-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
 .when-row input { width: 180px; }
+
+/* Quick note after a door or a call: a sheet at the bottom of the screen, over the list. */
+.quick-note { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; padding: 0 12px 12px; display: flex; justify-content: center; pointer-events: none; }
+.quick-note .panel { pointer-events: auto; width: min(560px, 100%); max-height: calc(100vh - 80px); overflow-y: auto; display: grid; gap: 8px;
+  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.25); }
+.quick-note-boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 420px) { .quick-note-boxes { grid-template-columns: 1fr; } }
+.quick-note .talk { padding: 14px; font-size: 1rem; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.quick-note .talk.on { background: var(--err); border-color: var(--err); color: #fff; }

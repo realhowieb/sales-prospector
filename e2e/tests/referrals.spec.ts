@@ -218,6 +218,37 @@ test.describe("phone", () => {
   });
 });
 
+test("My Pipeline: after Talked to owner, a quick note (AI off: what was said is kept as the note)", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  await context.addInitScript(() => { delete (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition;
+    delete (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition; });
+  const today = new Date().toLocaleDateString("en-CA");
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => ({ stages: ["New lead", "Contacted", "Qualified", "Won", "Passed"] }),
+    "GET /v1/pipeline": () => ({ entries: [{ prospect_id: "card-1", name: "Palo Alto Sol", category: "Restaurant", stage: "New lead",
+      note: "met at the door", next_follow_up: null, outcome: "" }] }),
+    "POST /v1/notes/tidy": () => fail(503, "Writing notes isn't turned on for this server."),
+    "PUT /v1/pipeline/*": (c) => ({ prospect_id: "card-1", ...(c.body as object) }),
+  });
+  await page.goto(`${FIRSTKNOCK}/pipeline/`);
+  await page.getByRole("group", { name: "Log a door visit" }).getByRole("button", { name: "Talked to owner" }).click();
+  const sheet = page.getByRole("dialog", { name: "Quick note for Palo Alto Sol" });
+  await expect(sheet.getByText(/keyboard's 🎤/)).toBeVisible();                              // no speech-to-text here: the keyboard's mic
+  await sheet.getByRole("textbox", { name: /What happened/ }).fill("2 locations, owner Maria likes the idea");
+  await sheet.getByRole("button", { name: "✨ Write it up" }).click();
+  await expect(sheet.getByText("Writing notes isn't turned on yet. Fill in the boxes instead.")).toBeVisible();
+  await expect(sheet.getByRole("textbox", { name: "Note", exact: true })).toHaveValue("2 locations, owner Maria likes the idea");
+  await sheet.getByRole("textbox", { name: "Ask for" }).fill("Maria");
+  await sheet.getByRole("button", { name: "Save note" }).click();
+  await expect(sheet).toHaveCount(0);
+  const saved = calls.filter((c) => c.method === "PUT").at(-1)!.body as Record<string, string>;
+  expect(saved.note).toBe(`${today} · Note: 2 locations, owner Maria likes the idea · Ask for: Maria\n${today} · Visit: Talked to owner\nmet at the door`);
+  expect(saved.stage).toBe("Contacted");
+  await page.getByRole("button", { name: "📝 Quick note" }).click();                        // a note any time
+  await expect(page.getByRole("dialog", { name: "Quick note for Palo Alto Sol" })).toBeVisible();
+});
+
 test("My Pipeline: find missing addresses from the note, the map position, then the web", async ({ page, context }) => {
   await signIn(context, { pro: true });
   await page.route("https://nominatim.openstreetmap.org/**", (r) => r.fulfill({ status: 200, contentType: "application/json",
@@ -272,9 +303,18 @@ test("Call ahead: find missing phones, mark each call, then route the ones worth
   const saved = calls.find((c) => c.method === "PUT" && c.path.endsWith("node%2F2"))!.body as Record<string, unknown>;
   expect(saved).toMatchObject({ phone: "(650) 969-2900", note: "keep me" });            // the number is kept on the lead, nothing else lost
   await page.getByRole("group", { name: "How the call to Palo Alto Sol went" }).getByRole("button", { name: "✅ Come by" }).click();
+  const sheet = page.getByRole("dialog", { name: "Quick note for Palo Alto Sol" });         // the call went somewhere: jot it down
+  await sheet.getByRole("textbox", { name: "Ask for" }).fill("Ana, manager");
+  await sheet.getByRole("textbox", { name: "Best time" }).fill("after 2pm");
+  await sheet.getByRole("button", { name: "Save note" }).click();
+  await expect(sheet).toHaveCount(0);
+  const noted = calls.filter((c) => c.method === "PUT" && c.path.endsWith("node%2F1")).at(-1)!.body as Record<string, unknown>;
+  expect(noted).toMatchObject({ note: `${today} · Ask for: Ana, manager · Best time: after 2pm\nkeep me`, outcome: "Call: come by" });
   await page.getByRole("group", { name: "How the call to Classico Gelato went" }).getByRole("button", { name: "✕ Not interested" }).click();
   const logged = calls.filter((c) => c.method === "PUT" && c.path.endsWith("node%2F1")).at(-1)!.body as Record<string, unknown>;
-  expect(logged).toMatchObject({ outcome: "Call: come by", call_attempts: 1, last_contacted: today, note: "keep me" });
+  expect(calls.find((c) => c.method === "PUT" && c.path.endsWith("node%2F1") && (c.body as { call_attempts?: number }).call_attempts === 1)!.body)
+    .toMatchObject({ outcome: "Call: come by", call_attempts: 1, last_contacted: today, note: "keep me" });
+  void logged;
   await page.getByRole("button", { name: "🧭 Route the ones to visit" }).click();
   await expect(page).toHaveURL(/\/route\/\?from=picked/);
   await expect(page.getByText("Palo Alto Sol").first()).toBeVisible();
