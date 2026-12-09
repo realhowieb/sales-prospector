@@ -100,7 +100,10 @@ It's a rep's own record of what they're owed, kept apart from the company's numb
   "Ready for a referral": one tap makes the customer's own Referrals link (optionally with a reward per friend) and a
   message ready to text or email; friends land in FirstKnock as with any referral link, and the job shows how many
   signed up. Needs [`migrations/039_aftercare_referrals.sql`](migrations/039_aftercare_referrals.sql) (before it's run,
-  Jobs works without the referral ask). A morning email (from the daily job,
+  Jobs works without the referral ask). The same Safe jobs get a **review ask**: the rep sets their review link once
+  (Google Business review link, Yelp, the company's page) in Job settings or the drawer, and each job gets a short
+  message ready to text, email or copy; sending it marks the review asked. Needs
+  [`migrations/040_aftercare_reviews.sql`](migrations/040_aftercare_reviews.sql). A morning email (from the daily job,
   only when something new needs the rep; off switch on the Jobs page). Free accounts: 5 open jobs. Logic and tests:
   `api/aftercare.py`, `tests/test_aftercare.py`. Needs [`migrations/038_aftercare.sql`](migrations/038_aftercare.sql);
   before it's run, the rest of Payday works and Closer skips making jobs.

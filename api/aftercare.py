@@ -47,14 +47,16 @@ OPEN_STAGES = {"cooling_off", "sold", "scheduled", "on_hold", "installed"}
 CANCEL_REASONS = ["Changed their mind", "Financing fell through", "Failed site survey", "Moved or sold the home",
                   "Went with someone else", "Couldn't reach them", "Other"]
 EVENT_KINDS = {"created", "scheduled", "installed", "hold", "resume", "cancelled", "reopened", "contact",
-               "customer_question", "customer_reschedule", "link_sent", "note", "referral_asked"}
+               "customer_question", "customer_reschedule", "link_sent", "note", "referral_asked", "review_asked"}
 REFERRAL_URL = os.environ.get("FIRSTKNOCK_URL", "https://firstknock.hsfinest.com").rstrip("/")
-DEFAULT_SETTINGS = {"cancel_business_days": 3, "unscheduled_days": 7, "hold_days": 14, "email_alerts": True}
+DEFAULT_SETTINGS = {"cancel_business_days": 3, "unscheduled_days": 7, "hold_days": 14, "email_alerts": True, "review_url": ""}
 
 JOB_FIELDS = ("id,quote_id,payday_sale_id,prospect_id,customer_name,customer_phone,customer_email,address,product,signed_on,"
               "cancel_window_ends,install_on,installed_on,on_hold,held_at,cancelled_on,cancel_reason,status_code,status_seen_at,"
               "last_contact_at,customer_request_at,note,created_at,updated_at")
 JOB_EXTRA_039 = ",referrer_id,referral_asked_at"   # migrations/039: the referral asked for once a job is Safe
+JOB_EXTRA_040 = JOB_EXTRA_039 + ",review_asked_at"  # migrations/040: the review asked for once a job is Safe
+_JOB_TIERS = (JOB_EXTRA_040, JOB_EXTRA_039, "")     # newest first, so a database a migration behind keeps working
 
 
 def new_code(n: int = 16) -> str:
@@ -119,7 +121,18 @@ def clean_settings(body: dict) -> dict:
             raise HTTPException(422, f"Pick {low} to {high} days.")
         return v
     return {"cancel_business_days": num("cancel_business_days", 0, 30), "unscheduled_days": num("unscheduled_days", 1, 90),
-            "hold_days": num("hold_days", 1, 180), "email_alerts": body.get("email_alerts") is not False}
+            "hold_days": num("hold_days", 1, 180), "email_alerts": body.get("email_alerts") is not False,
+            "review_url": clean_review_url(body.get("review_url"))}
+
+
+def clean_review_url(value) -> str:
+    """Where the rep wants reviews: their Google Business review link, Yelp, the company's page... Any web address."""
+    url = str(value or "").strip()
+    if not url:
+        return ""
+    if not re.match(r"^https?://[^\s/$.?#][^\s]*$", url) or len(url) > 500:
+        raise HTTPException(422, "The review link should be a web address starting with https://.")
+    return url
 
 
 def clean_job(body: dict, partial: bool = False) -> dict:
@@ -218,6 +231,18 @@ def referral_ready(job: dict, st: str) -> bool:
     return st == "safe" and not job.get("referral_asked_at")
 
 
+def review_ready(job: dict, st: str) -> bool:
+    """Safe and no review asked yet (False before migration 040, when the job has no review_asked_at)."""
+    return st == "safe" and "review_asked_at" in job and not job.get("review_asked_at")
+
+
+def review_message(job: dict, url: str) -> str:
+    first = (job.get("customer_name") or "").split()[0] if job.get("customer_name") else ""
+    what = f" for {job['product']}" if job.get("product") else ""
+    return (f"Hi {first}, thanks again for choosing me{what}! If you have a minute, would you leave a quick review? "
+            f"It really helps me and takes about 30 seconds: {url}").replace("Hi ,", "Hi,")
+
+
 def referral_link(code: str) -> str:
     return f"{REFERRAL_URL}/r/?c={code}"
 
@@ -238,7 +263,7 @@ def enrich(job: dict, today: date, prefs: dict, sale: dict | None) -> dict:
     return {**job, "stage": st, "stage_label": STAGE_LABEL[st], "risks": risks(job, today, prefs, sale),
             "safe_on": s.isoformat() if s else None, "commission": commission if sale else None,
             "sale_status": (sale or {}).get("status"), "status_url": f"{PAYDAY_URL}/s/?c={job['status_code']}",
-            "referral_ready": referral_ready(job, st)}
+            "referral_ready": referral_ready(job, st), "review_ready": review_ready(job, st)}
 
 
 def board(jobs: list[dict], sales: list[dict], today: date, prefs: dict) -> dict:
@@ -246,11 +271,12 @@ def board(jobs: list[dict], sales: list[dict], today: date, prefs: dict) -> dict
     rows = [enrich(j, today, prefs, by_sale.get(j.get("payday_sale_id"))) for j in jobs]
     flagged = [r for r in rows if r["risks"]]
     ready = [r for r in rows if r["referral_ready"]]
+    review = [r for r in rows if r["review_ready"]]
     counts = {st: sum(1 for r in rows if r["stage"] == st) for st in STAGES}
     return {"jobs": rows, "counts": counts,
             "at_risk": {"jobs": len(flagged), "commission": round(sum(r["commission"] or 0 for r in flagged), 2)},
             "open": sum(1 for r in rows if r["stage"] in OPEN_STAGES),
-            "referral_ready": len(ready),
+            "referral_ready": len(ready), "review_ready": len(review),
             "installs_this_week": sum(1 for r in rows if r["stage"] == "scheduled" and (d := _d(r.get("install_on")))
                                       and today <= d <= today + timedelta(days=6))}
 
@@ -325,17 +351,23 @@ def message_email(job: dict, msg: dict) -> tuple[str, str, str]:
 
 
 # ---- Morning email: jobs that need the rep ----------------------------------------------------------
-def alert_items(rows: list[dict], today: date) -> list[dict]:
-    """Flagged jobs plus installs today, each with a stable key so the same thing isn't emailed twice."""
+def alert_items(rows: list[dict], today: date, prefs: dict | None = None) -> list[dict]:
+    """Flagged jobs, installs today and Safe jobs to ask, each with a stable key so the same thing isn't emailed twice.
+    A job ready for both a referral and a review is one line (its review key is marked as sent with it). Review asks
+    are only emailed once the rep has set a review link."""
     items = []
     for r in rows:
         for rk in r["risks"]:
             items.append({"key": f"{r['id']}:{rk['code']}", "job": r, "text": rk["text"]})
         if r["stage"] == "scheduled" and _d(r.get("install_on")) == today:
             items.append({"key": f"{r['id']}:install_today:{today.isoformat()}", "job": r, "text": "Install is today."})
+        review = bool(r.get("review_ready") and (prefs or {}).get("review_url"))
         if r.get("referral_ready"):
             items.append({"key": f"{r['id']}:referral_ready", "job": r,
-                          "text": "Safe from clawback now. A good time to ask for a referral."})
+                          "extra_keys": [f"{r['id']}:review_ready"] if review else [],
+                          "text": "Safe from clawback now. A good time to ask for a referral" + (" and a review." if review else ".")})
+        elif review:
+            items.append({"key": f"{r['id']}:review_ready", "job": r, "text": "Safe from clawback now. A good time to ask for a review."})
     return items
 
 
@@ -393,7 +425,7 @@ def _url(settings: Settings, table: str) -> str:
     return f"{settings.supabase_url}/rest/v1/{table}"
 
 
-_extra = {"ok": True, "checked": 0.0}
+_extra = {"tier": 0, "checked": 0.0}
 
 
 def _missing_column(r) -> bool:
@@ -401,17 +433,17 @@ def _missing_column(r) -> bool:
 
 
 def _with_fields(call):
-    """Run `call(select)` with the migration-039 columns, falling back to the older ones until it's run
-    (checked again every 10 minutes, so running it needs no restart)."""
+    """Run `call(select)` with the newest job columns (migrations 039, 040), stepping back to older ones while a
+    migration isn't run (checked again every 10 minutes, so running it needs no restart)."""
     import time  # noqa: PLC0415
 
-    if not _extra["ok"] and time.time() - _extra["checked"] > 600:
-        _extra["ok"] = True
-    r = call(JOB_FIELDS + (JOB_EXTRA_039 if _extra["ok"] else ""))
-    if _extra["ok"] and _missing_column(r):
-        _extra.update(ok=False, checked=time.time())
-        r = call(JOB_FIELDS)
-    return r
+    if _extra["tier"] and time.time() - _extra["checked"] > 600:
+        _extra["tier"] = 0
+    while True:
+        r = call(JOB_FIELDS + _JOB_TIERS[_extra["tier"]])
+        if not _missing_column(r) or _extra["tier"] == len(_JOB_TIERS) - 1:
+            return r
+        _extra.update(tier=_extra["tier"] + 1, checked=time.time())
 
 
 def now_iso() -> str:
@@ -420,16 +452,27 @@ def now_iso() -> str:
 
 def get_prefs(settings: Settings, user_id: str, with_state: bool = False) -> dict:
     cols = "cancel_business_days,unscheduled_days,hold_days,email_alerts" + (",alert_keys,alerted_on" if with_state else "")
-    r = requests.get(_url(settings, "aftercare_settings"), headers=_headers(settings),
-                     params={"select": cols, "user_id": f"eq.{user_id}"}, timeout=20)
+
+    def get(extra):
+        return requests.get(_url(settings, "aftercare_settings"), headers=_headers(settings),
+                            params={"select": cols + extra, "user_id": f"eq.{user_id}"}, timeout=20)
+    r = get(",review_url")
+    if _missing_column(r):  # before migration 040
+        r = get("")
     _check(r)
     rows = r.json()
     return {**DEFAULT_SETTINGS, **({"alert_keys": [], "alerted_on": None} if with_state else {}), **(rows[0] if rows else {})}
 
 
 def save_prefs(settings: Settings, user_id: str, prefs: dict) -> dict:
-    r = requests.post(_url(settings, "aftercare_settings"), headers=_headers(settings, {"Prefer": "resolution=merge-duplicates"}),
-                      params={"on_conflict": "user_id"}, json=[{**prefs, "user_id": user_id, "updated_at": now_iso()}], timeout=20)
+    def post(row):
+        return requests.post(_url(settings, "aftercare_settings"), headers=_headers(settings, {"Prefer": "resolution=merge-duplicates"}),
+                             params={"on_conflict": "user_id"}, json=[{**row, "user_id": user_id, "updated_at": now_iso()}], timeout=20)
+    r = post(prefs)
+    if "review_url" in prefs and _missing_column(r):  # before migration 040
+        if prefs["review_url"]:
+            raise HTTPException(503, "Run migrations/040_aftercare_reviews.sql in Supabase to save a review link.")
+        r = post({k: v for k, v in prefs.items() if k != "review_url"})
     _check(r)
     return get_prefs(settings, user_id)
 
@@ -562,7 +605,7 @@ def run_all(settings: Settings, list_sales, now: datetime | None = None, dry_run
             user = User(id=owner, email="")
             prefs = get_prefs(settings, owner, with_state=True)
             b = board(list_jobs(settings, user), list_sales(user), today, prefs)
-            new = decide(alert_items(b["jobs"], today), prefs)
+            new = decide(alert_items(b["jobs"], today, prefs), prefs)
             email = user_email(settings, owner) if new else ""
             if not new or not email:
                 report["skipped"] += 1
@@ -570,7 +613,8 @@ def run_all(settings: Settings, list_sales, now: datetime | None = None, dry_run
             subject, text, body = build_email(new, b["at_risk"]["commission"])
             if not dry_run:
                 digest.send_email(settings, email, subject, text, body)
-                save_alert_state(settings, owner, list(prefs.get("alert_keys") or []) + [i["key"] for i in new], today)
+                sent = [k for i in new for k in (i["key"], *i.get("extra_keys", []))]
+                save_alert_state(settings, owner, list(prefs.get("alert_keys") or []) + sent, today)
             report["sent"] += 1
         except Exception as exc:  # noqa: BLE001 — keep going for the other reps
             report["failed"] += 1

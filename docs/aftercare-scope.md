@@ -137,7 +137,10 @@ RLS on, with all writes server-side through the service key. That's the same mod
 ## Phase 2
 - **Referral ask at "Safe"** (built, migration 039): "Ready for a referral" on the board and in the morning email;
   one tap creates the customer's Referrals link (reusing `api/referrals.py`, optional reward per friend) with a message
-  ready to send; the job shows friends signed up. A review ask is not built.
+  ready to send; the job shows friends signed up.
+- **Review ask at "Safe"** (built, migration 040): the rep's review link is set once (Job settings or the drawer);
+  each Safe job gets a message ready to send, and sending marks it asked. One morning-email line per job covers both
+  asks; review asks are emailed only once a link is set.
 - **Trade stage templates** (solar: survey → permit → install → PTO; security: install → activation) and custom stages.
 - **Crew manager view**: team jobs at risk, cancel rate by rep, average days from signing to install.
 - **Cancel reasons report**: why deals die, by month and product.

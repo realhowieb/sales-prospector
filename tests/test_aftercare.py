@@ -301,13 +301,79 @@ class ReferralRouteTests(unittest.TestCase):
 @unittest.skipIf(a is None, "fastapi not installed")
 class ColumnFallbackTests(unittest.TestCase):
     def test_falls_back_without_migration_039(self):
-        a._extra.update(ok=True, checked=0.0)
+        a._extra.update(tier=0, checked=0.0)
         missing = mock.Mock(status_code=400, text='column aftercare_jobs.referrer_id does not exist')
         ok = mock.Mock(status_code=200, text="[]")
         calls = []
         r = a._with_fields(lambda f: calls.append(f) or (missing if "referrer_id" in f else ok))
         self.assertIs(r, ok)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)   # 040 columns, then 039, then the original ones
         a._with_fields(lambda f: calls.append(f) or ok)
         self.assertNotIn("referrer_id", calls[-1])   # remembered, no wasted request
-        a._extra.update(ok=True, checked=0.0)
+        a._extra.update(tier=0, checked=0.0)
+
+
+@unittest.skipIf(a is None, "fastapi not installed")
+class ReviewLogicTests(unittest.TestCase):
+    def test_ready_message_and_link_check(self):
+        safe = job(installed_on="2026-12-01", referral_asked_at="2026-12-02T00:00:00Z", review_asked_at=None)
+        row = a.enrich(safe, TODAY, PREFS, None)
+        self.assertTrue(row["review_ready"])
+        self.assertFalse(a.enrich({k: v for k, v in safe.items() if k != "review_asked_at"}, TODAY, PREFS, None)["review_ready"])  # before 040
+        self.assertEqual(a.board([safe], [], TODAY, PREFS)["review_ready"], 1)
+        msg = a.review_message(job(product="your security system"), "https://g.page/r/abc/review")
+        self.assertTrue(msg.startswith("Hi Dana, thanks again for choosing me for your security system!"))
+        self.assertTrue(msg.endswith("https://g.page/r/abc/review"))
+        self.assertEqual(a.clean_settings({"review_url": " https://g.page/r/abc/review "})["review_url"], "https://g.page/r/abc/review")
+        self.assertEqual(a.clean_settings({})["review_url"], "")
+        with self.assertRaises(HTTPException):
+            a.clean_settings({"review_url": "g.page/review"})
+
+    def test_email_one_line_for_both_and_only_with_a_link(self):
+        both = a.board([job(installed_on="2026-12-01", referral_asked_at=None, review_asked_at=None)], [], TODAY, PREFS)["jobs"]
+        items = a.alert_items(both, TODAY, {"review_url": "https://g.page/r/abc/review"})
+        self.assertEqual([(i["key"], i["extra_keys"]) for i in items], [("1:referral_ready", ["1:review_ready"])])
+        self.assertIn("a referral and a review", items[0]["text"])
+        self.assertNotIn("review", a.alert_items(both, TODAY, {})[0]["text"])      # no link set: referral only
+        review_only = a.board([job(installed_on="2026-12-01", referral_asked_at="2026-12-02T00:00:00Z", review_asked_at=None)], [], TODAY, PREFS)["jobs"]
+        self.assertEqual([i["key"] for i in a.alert_items(review_only, TODAY, {"review_url": "https://x.co/r"})], ["1:review_ready"])
+        self.assertEqual(a.alert_items(review_only, TODAY, {}), [])
+
+
+@unittest.skipIf(a is None or main is None, "fastapi not installed")
+class ReviewRouteTests(unittest.TestCase):
+    def setUp(self):
+        limits.reset()
+        self.user = User(id="u-1", email="rep@example.com", pro=True)
+        main.app.dependency_overrides[current_user] = lambda: self.user
+        main.app.dependency_overrides[get_settings] = lambda: SETTINGS
+        self.client = TestClient(main.app)
+
+    def tearDown(self):
+        main.app.dependency_overrides.clear()
+
+    def test_marks_asked_once(self):
+        installed = job(installed_on="2026-11-01", referral_asked_at=None, review_asked_at=None, payday_sale_id=None)
+        prefs = {**PREFS, "review_url": "https://g.page/r/abc/review"}
+        with mock.patch.object(a, "get_job", return_value=installed), \
+                mock.patch.object(a, "update_job", return_value={**installed, "review_asked_at": "2026-12-08T00:00:00Z"}) as upd, \
+                mock.patch.object(a, "add_event") as ev, mock.patch.object(a, "get_prefs", return_value=prefs), \
+                mock.patch.object(payday, "list_sales", return_value=[]):
+            r = self.client.post("/v1/payday/jobs/1/review-asked?today=2026-12-08")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn("review_asked_at", upd.call_args.args[3])
+        ev.assert_called_once()
+        self.assertFalse(r.json()["review_ready"])
+        self.assertTrue(r.json()["review"]["message"].endswith("https://g.page/r/abc/review"))
+
+    def test_refuses_before_install_and_before_migration(self):
+        with mock.patch.object(a, "get_job", return_value=job(review_asked_at=None)):
+            self.assertEqual(self.client.post("/v1/payday/jobs/1/review-asked").status_code, 409)
+        with mock.patch.object(a, "get_job", return_value=job(installed_on="2026-11-01")):
+            self.assertEqual(self.client.post("/v1/payday/jobs/1/review-asked").status_code, 503)
+
+    def test_review_link_needs_migration_to_save(self):
+        missing = mock.Mock(status_code=400, text="column aftercare_settings.review_url does not exist")
+        with mock.patch.object(a.requests, "post", return_value=missing):
+            r = self.client.put("/v1/payday/jobs-settings", json={**PREFS, "review_url": "https://g.page/r/abc/review"})
+        self.assertEqual(r.status_code, 503)

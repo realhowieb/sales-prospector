@@ -43,7 +43,7 @@ GET /v1/payday/won                    FirstKnock leads marked Won that aren't lo
 GET/POST /v1/payday/rules · PUT/DELETE /v1/payday/rules/{id} · POST /v1/payday/rules/parse   payout rules
 GET /v1/payday/timeline · PUT /v1/payday/payouts/{id} · GET /v1/payday/audit?start&end
 GET/POST /v1/payday/jobs · GET/PUT/DELETE /v1/payday/jobs/{id} · GET/PUT /v1/payday/jobs-settings   Jobs (Aftercare)
-POST /v1/payday/jobs/{id}/installed|cancel|reopen|hold|contact|link-sent|referral
+POST /v1/payday/jobs/{id}/installed|cancel|reopen|hold|contact|link-sent|referral|review-asked
 GET /v1/public/job/{code} · POST /v1/public/job/{code}/message   the customer's install status page (no sign-in)
 Crew (crew.hsfinest.com, teams for sales managers):
 GET/POST/PUT/DELETE /v1/crew · POST /v1/crew/join · POST /v1/crew/leave · POST /v1/crew/code
@@ -1961,6 +1961,7 @@ class JobSettingsIn(BaseModel):
     unscheduled_days: int = Field(7, ge=1, le=90)
     hold_days: int = Field(14, ge=1, le=180)
     email_alerts: bool = True
+    review_url: str = Field("", max_length=500)  # where reviews go: Google Business review link, Yelp...
 
 
 class JobReferral(BaseModel):
@@ -2025,7 +2026,30 @@ def jobs_get(job_id: int, today: date | None = None, user: User = Depends(curren
              settings: Settings = Depends(get_settings)) -> dict:
     job = care.get_job(settings, user, job_id)
     return {**_job_view(settings, user, job, local_today(today)), "events": care.list_events(settings, user, job_id),
-            "referral": _job_referral(settings, user, job)}
+            "referral": _job_referral(settings, user, job), "review": _job_review(settings, user, job)}
+
+
+def _job_review(settings: Settings, user: User, job: dict) -> dict | None:
+    """The review ask: the rep's review link and a message, or url None when no link is set. None before 040."""
+    if "review_asked_at" not in job:
+        return None
+    url = care.get_prefs(settings, user.id).get("review_url") or None
+    return {"url": url, "message": care.review_message(job, url) if url else None, "asked_at": job.get("review_asked_at")}
+
+
+@app.post("/v1/payday/jobs/{job_id}/review-asked")
+def jobs_review_asked(job_id: int, today: date | None = None, user: User = Depends(current_user),
+                      settings: Settings = Depends(get_settings)) -> dict:
+    """The rep sent the review ask (Text it / Email it / Copy): note it so the job stops asking."""
+    job = care.get_job(settings, user, job_id)
+    if "review_asked_at" not in job:
+        raise HTTPException(503, "Run migrations/040_aftercare_reviews.sql in Supabase to ask for reviews from Jobs.")
+    if job.get("cancelled_on") or not job.get("installed_on"):
+        raise HTTPException(409, "Ask for a review once the job is installed.")
+    if not job.get("review_asked_at"):
+        job = care.update_job(settings, user, job_id, {"review_asked_at": care.now_iso()})
+        care.add_event(settings, user, job_id, "review_asked")
+    return {**_job_view(settings, user, job, local_today(today)), "review": _job_review(settings, user, job)}
 
 
 def _job_referral(settings: Settings, user: User, job: dict) -> dict | None:
