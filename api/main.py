@@ -1298,19 +1298,25 @@ def quote_public_sign(code: str, body: SignIn, request: Request, settings: Setti
     limits.limit(f"quote-sign:{ip}", 10, 3600, "Too many tries. Try again later.")
     if not body.agree:
         raise HTTPException(422, "Tick the box to agree to the quote and its terms.")
-    q, owner = closer_mod.sign(settings, code, body.name, body.signature, ip)
-    _log_closer_sale(settings, owner, q)
+    q, owner = closer_mod.sign(settings, code, body.name, body.signature, ip, after=lambda signed, owner: _after_signing(settings, signed, owner))
     return closer_mod.public_view(q, closer_mod.get_profile(settings, owner.id))
 
 
-def _log_closer_sale(settings: Settings, owner: User, q: dict) -> None:
-    """Log a signed quote in Payday, with the rep's default payout rule. Never undoes the signature: a free
-    account at its monthly limit, or Payday not being set up, just skips it."""
+def _after_signing(settings: Settings, q: dict, owner: User) -> str | None:
+    """Runs inside Closer's sign, before its emails: log the Payday sale, start the job, and hand back the job's
+    customer status link for the customer's signed-quote email."""
+    owner = User(id=owner.id, email=owner.email, pro=booked_mod.owner_is_pro(settings, owner.id))
+    sold_on = closer_mod.signed_day(q)
+    sale_id = _log_closer_sale(settings, owner, q, sold_on)
+    return _start_job(settings, owner, q, sold_on, sale_id)
+
+
+def _log_closer_sale(settings: Settings, owner: User, q: dict, sold_on: date) -> int | None:
+    """Log a signed quote in Payday, with the rep's default payout rule; returns the sale id. Never undoes the
+    signature: a free account at its monthly limit, or Payday not being set up, just skips it (None)."""
     try:
-        owner = User(id=owner.id, email=owner.email, pro=booked_mod.owner_is_pro(settings, owner.id))
-        sold_on = closer_mod.signed_day(q)
         if not owner.pro and payday.count_logged_since(settings, owner, sold_on.replace(day=1)) >= billing.PAYDAY_FREE_SALES:
-            return
+            return None
         sale = payday.clean_sale(closer_mod.sale_for(q, sold_on))
         default = next((r for r in payday.list_rules(settings, owner) if r.get("is_default")), None)
         if default and (sale["commission"] or not prules.splits_commission(default)):
@@ -1320,22 +1326,26 @@ def _log_closer_sale(settings: Settings, owner: User, q: dict) -> None:
         if planned:
             payday.add_payouts(settings, owner, created["id"], planned)
         closer_mod.link_sale(settings, q["id"], created["id"])
-        _start_job(settings, owner, q, sold_on, created["id"])
+        return created["id"]
     except Exception as exc:  # noqa: BLE001
         log.warning("Closer: Payday sale not logged: %s", getattr(exc, "detail", exc))
+        return None
 
 
-def _start_job(settings: Settings, owner: User, q: dict, sold_on: date, sale_id: int) -> None:
-    """A signed quote becomes a job on Payday's Jobs tab. Skipped (never an error) before migration 038 or when a
-    free account already has its open jobs."""
+def _start_job(settings: Settings, owner: User, q: dict, sold_on: date, sale_id: int | None) -> str | None:
+    """A signed quote becomes a job on Payday's Jobs tab (even when the Payday sale was skipped); returns the
+    customer's status link. Skipped (None, never an error) before migration 038 or when a free account already
+    has its open jobs."""
     try:
         today = local_today(None)
         if not owner.pro and care.open_count(care.list_jobs(settings, owner), payday.list_sales(settings, owner), today) >= care.FREE_OPEN_JOBS:
-            return
+            return None
         prefs = care.get_prefs(settings, owner.id)
-        care.create_job(settings, owner, care.job_from_quote(q, sold_on, sale_id, prefs))
+        job = care.create_job(settings, owner, care.job_from_quote(q, sold_on, sale_id, prefs))
+        return f"{care.PAYDAY_URL}/s/?c={job['status_code']}"
     except Exception as exc:  # noqa: BLE001
         log.warning("Closer: job not started: %s", getattr(exc, "detail", exc))
+        return None
 
 
 @app.get("/v1/near")

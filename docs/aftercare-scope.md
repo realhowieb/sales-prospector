@@ -12,7 +12,9 @@ Status: **v1 built 2026-12-08** (branch `aftercare`). Written 2026-12-08.
 - The "stuck in a stage" rule became two concrete ones: no install date after N days, and on hold for N days.
 - The morning alert is its own short email from the same daily job, sent only when something new needs the rep,
   not a section inside FirstKnock's lead email (that one is Pro-only and tied to a territory).
-- The status link is sent from the job (text, email or copy). It isn't added to Closer's signed-quote email yet.
+- The status link is sent from the job (text, email or copy). Since PR "Closer: install status link in the signed
+  email", it's also in the customer's signed-quote email, and a signing starts a job even when a free account's Payday
+  sale is skipped at its monthly limit.
 
 ## Why
 

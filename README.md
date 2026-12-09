@@ -179,7 +179,8 @@ table, or from a texted link. They type their name, sign with a finger and tick 
 signature (a small PNG), the time, the address it came from and a SHA-256 fingerprint of exactly what was signed; a
 signed quote can't be edited or deleted. Signing marks the lead Won in FirstKnock (keeping the rep's notes; a new
 `quote-<id>` lead if it didn't come from one), logs the sale in Payday with the rep's default payout rule (skipped,
-not blocked, for a free account at its Payday limit) and emails both sides. Closer takes no payments: the rep records
+not blocked, for a free account at its Payday limit), starts a job on Payday's Jobs tab (even when the sale was
+skipped) and emails both sides. The customer's email includes their install status link from that job. Closer takes no payments: the rep records
 the deposit (amount, how, date, note). Free: 5 quotes a month; Sales Pro: unlimited. API: `api/closer.py` (public
 routes rate-limited per address). Setup: run [`migrations/036_closer.sql`](migrations/036_closer.sql); add
 `https://closer.hsfinest.com` to `WEB_ORIGINS`; Render static site `cd closer && npm ci && npm run build`, publish
