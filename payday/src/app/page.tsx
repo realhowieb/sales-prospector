@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import CashFlow from "@/components/CashFlow";
 import SaleForm, { blankSale } from "@/components/SaleForm";
-import { api, day, FIRSTKNOCK_URL, money, monthLabel, today, type Sale, type SaleInput, type Payment, type Summary, type Timeline, type WonDeal } from "@/lib/api";
+import { api, day, FIRSTKNOCK_URL, money, monthLabel, today, type JobBoard, type Sale, type SaleInput, type Payment, type Summary, type Timeline, type WonDeal } from "@/lib/api";
 
 function shiftMonth(ym: string, by: number): string {
   const [y, m] = ym.split("-").map(Number);
@@ -18,6 +18,7 @@ export default function Dashboard() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [timeline, setTimeline] = useState<Timeline | null>(null);
   const [writeOffs, setWriteOffs] = useState<number | null>(null);
+  const [jobs, setJobs] = useState<JobBoard | null>(null);
   const [won, setWon] = useState<WonDeal[]>([]);
   const [logging, setLogging] = useState<WonDeal | null>(null);
   const openedWon = useRef(false);
@@ -34,6 +35,8 @@ export default function Dashboard() {
       ]);
       setSummary(s);
       setWon(w.deals);
+      // Jobs (signed to installed): a one-line nudge when any need the rep. Quiet before migration 038.
+      api<JobBoard>("/v1/payday/jobs", { query: { today: today() } }).then(setJobs).catch(() => setJobs(null));
       // Business miles and expenses logged in Miles (another HS Finest app), for the tax panel.
       api<{ total_deduction: number; trips: number }>("/v1/miles-summary", { query: { year: month.slice(0, 4), today: today() } })
         .then((m) => setWriteOffs(m.trips || m.total_deduction ? m.total_deduction : null)).catch(() => setWriteOffs(null));
@@ -123,6 +126,12 @@ export default function Dashboard() {
       {error && <div className="notice error">{error}</div>}
       {note && <div className="notice ok">{note}</div>}
 
+      {jobs && jobs.at_risk.jobs > 0 && (
+        <div className="notice error" style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+          <span><b>{money(jobs.at_risk.commission)}</b> of commission is on {jobs.at_risk.jobs} job{jobs.at_risk.jobs === 1 ? "" : "s"} that need you before they cancel.</span>
+          <Link href="/jobs/">Open Jobs →</Link>
+        </div>
+      )}
       {timeline && <CashFlow t={timeline} onPaid={gotPayment} onInstalled={installed} />}
 
       {s && (

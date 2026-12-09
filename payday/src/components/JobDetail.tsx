@@ -1,0 +1,216 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { api, day, dayOf, money, today, type Job, type JobEvent } from "@/lib/api";
+
+const EVENT_LABEL: Record<string, string> = {
+  created: "Job started", scheduled: "Install date set", installed: "Installed", hold: "Put on hold", resume: "Back on",
+  cancelled: "Cancelled", reopened: "Reopened", contact: "You checked in", customer_question: "Customer asked a question",
+  customer_reschedule: "Customer asked to reschedule", link_sent: "Status link sent", note: "Note",
+};
+
+function eventText(e: JobEvent): string {
+  const d = e.detail ?? {};
+  const extra = d.text || d.note || d.reason || (d.on ? day(d.on) : "") || (d.from === "closer" ? "from a signed quote in Closer" : "");
+  return `${EVENT_LABEL[e.kind] ?? e.kind}${extra ? `: ${extra}` : ""}`;
+}
+
+/** One job, opened from the board: schedule it, mark it installed, check in, send the status link, hold or cancel. */
+export default function JobDetail({ id, reasons, onClose, onChanged }: {
+  id: number; reasons: string[]; onClose: () => void; onChanged: () => void;
+}) {
+  const [job, setJob] = useState<(Job & { events: JobEvent[] }) | null>(null);
+  const [installOn, setInstallOn] = useState("");
+  const [installedOn, setInstalledOn] = useState(today());
+  const [contactNote, setContactNote] = useState("");
+  const [reason, setReason] = useState("");
+  const [edit, setEdit] = useState(false);
+  const [fields, setFields] = useState({ customer_name: "", customer_phone: "", customer_email: "", address: "", product: "", note: "" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  const load = async () => {
+    try {
+      const j = await api<Job & { events: JobEvent[] }>(`/v1/payday/jobs/${id}`, { query: { today: today() } });
+      setJob(j);
+      setInstallOn(j.install_on ?? "");
+      setFields({ customer_name: j.customer_name, customer_phone: j.customer_phone ?? "", customer_email: j.customer_email ?? "",
+        address: j.address ?? "", product: j.product, note: j.note });
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
+
+  const act = async (path: string, body?: unknown, method = "POST") => {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/v1/payday/jobs/${id}${path}`, { method, body, query: { today: today() } });
+      await load();
+      onChanged();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!confirm("Stop tracking this job? Its Payday sale stays as it is.")) return;
+    await act("", undefined, "DELETE");
+    onClose();
+  };
+
+  const linkSent = () => api(`/v1/payday/jobs/${id}/link-sent`, { method: "POST" }).then(load).catch(() => {});
+  const first = job?.customer_name.split(" ")[0] ?? "";
+  const msg = job ? `Hi ${first}, here's where your install stands. You can check it anytime or send me a question: ${job.status_url}` : "";
+  const closed = job?.stage === "cancelled" || job?.stage === "safe";
+
+  return (
+    <>
+      <div className="drawer-back" onClick={onClose} />
+      <aside className="drawer" role="dialog" aria-label="Job">
+        <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+          <span className="muted">Job</span>
+          <button className="small ghost" onClick={onClose} aria-label="Close">✕ Close</button>
+        </div>
+        {error && <div className="notice error">{error}</div>}
+        {!job ? <p className="muted">Loading…</p> : (
+          <>
+            <div className="panel">
+              <h2>{job.customer_name}</h2>
+              <div className="row" style={{ gap: 8 }}>
+                <span className={`stage-tag ${job.stage}`}>{job.stage_label}</span>
+                {job.product && <span className="muted">{job.product}</span>}
+              </div>
+              <p className="muted" style={{ margin: "8px 0 0", fontSize: "0.88rem" }}>
+                Signed {day(job.signed_on)}
+                {job.stage === "cooling_off" && job.cancel_window_ends && ` · can cancel until ${day(job.cancel_window_ends)}`}
+                {job.commission != null && <> · <b style={{ color: "var(--text)" }}>{money(job.commission)}</b> commission</>}
+                {job.safe_on && ` · safe from clawback ${job.safe_on <= today() ? "since" : "on"} ${day(job.safe_on)}`}
+                {job.cancelled_on && ` · cancelled ${day(job.cancelled_on)}${job.cancel_reason ? ` (${job.cancel_reason})` : ""}`}
+              </p>
+              {job.risks.map((r) => <div key={r.code} className="notice error" style={{ marginBottom: 0 }}>{r.text}</div>)}
+            </div>
+
+            {!closed && !job.installed_on && (
+              <div className="panel">
+                <h3 style={{ margin: "0 0 8px" }}>Install</h3>
+                <div className="row">
+                  <label className="inline">Scheduled for
+                    <input type="date" value={installOn} onChange={(e) => setInstallOn(e.target.value)} />
+                  </label>
+                  <button className="small" disabled={busy || installOn === (job.install_on ?? "")}
+                    onClick={() => act("", { install_on: installOn || null }, "PUT")}>{installOn ? "Save date" : "Clear date"}</button>
+                </div>
+                <div className="row" style={{ marginTop: 10 }}>
+                  <label className="inline">Installed on
+                    <input type="date" value={installedOn} max={today()} onChange={(e) => setInstalledOn(e.target.value)} />
+                  </label>
+                  <button className="small" disabled={busy || !installedOn} onClick={() => act("/installed", { installed_on: installedOn })}>Mark installed</button>
+                </div>
+                {job.payday_sale_id && <p className="muted" style={{ fontSize: "0.8rem", margin: "8px 0 0" }}>Marking it installed re-dates the sale&apos;s install payment in Payday.</p>}
+              </div>
+            )}
+
+            {!closed && (
+              <div className="panel">
+                <h3 style={{ margin: "0 0 8px" }}>Check in</h3>
+                <p className="muted" style={{ margin: "0 0 8px", fontSize: "0.85rem" }}>
+                  {job.last_contact_at ? `Last check-in ${dayOf(job.last_contact_at)}.` : "No check-in logged yet."}
+                  {job.risks.some((r) => r.code === "customer_waiting") && ` They wrote on ${dayOf(job.customer_request_at)}: see History below. Logging a check-in marks it answered.`}
+                </p>
+                <div className="row">
+                  <input style={{ flex: 1 }} placeholder="What you talked about (optional)" value={contactNote} maxLength={1000}
+                    onChange={(e) => setContactNote(e.target.value)} />
+                  <button className="small" disabled={busy} onClick={async () => { await act("/contact", { note: contactNote }); setContactNote(""); }}>Log check-in</button>
+                </div>
+                <div className="row" style={{ marginTop: 8 }}>
+                  {job.customer_phone && <a className="button small ghost" href={`tel:${job.customer_phone}`}>📞 Call</a>}
+                  {job.customer_phone && <a className="button small ghost" href={`sms:${job.customer_phone}`}>💬 Text</a>}
+                </div>
+              </div>
+            )}
+
+            <div className="panel">
+              <h3 style={{ margin: "0 0 4px" }}>Customer status page</h3>
+              <p className="muted" style={{ margin: "0 0 8px", fontSize: "0.85rem" }}>
+                A page with no sign-in showing their install progress and your contact info, so they don&apos;t wonder what&apos;s happening.
+                It shows your company from Closer, never Payday or your commission.
+                {job.status_seen_at ? ` They last opened it ${dayOf(job.status_seen_at)}.` : " They haven't opened it yet."}
+              </p>
+              <div className="row">
+                {job.customer_phone && <a className="button small" href={`sms:${job.customer_phone}?&body=${encodeURIComponent(msg)}`} onClick={linkSent}>Text it</a>}
+                {job.customer_email && <a className="button small ghost" href={`mailto:${job.customer_email}?subject=${encodeURIComponent("Your install status")}&body=${encodeURIComponent(msg)}`} onClick={linkSent}>Email it</a>}
+                <button className="small ghost" onClick={async () => { await navigator.clipboard.writeText(job.status_url); setCopied(true); linkSent(); setTimeout(() => setCopied(false), 2000); }}>
+                  {copied ? "Copied" : "Copy link"}</button>
+                <a className="small" href={job.status_url} target="_blank" rel="noreferrer">Preview</a>
+              </div>
+            </div>
+
+            <div className="panel">
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <h3 style={{ margin: 0 }}>Details</h3>
+                {!edit && <button className="small ghost" onClick={() => setEdit(true)}>Edit</button>}
+              </div>
+              {edit ? (
+                <form style={{ display: "grid", gap: 8, marginTop: 8 }} onSubmit={async (e) => { e.preventDefault(); await act("", fields, "PUT"); setEdit(false); }}>
+                  <label>Customer<input required value={fields.customer_name} onChange={(e) => setFields({ ...fields, customer_name: e.target.value })} /></label>
+                  <label>Phone<input value={fields.customer_phone} onChange={(e) => setFields({ ...fields, customer_phone: e.target.value })} /></label>
+                  <label>Email<input type="email" value={fields.customer_email} onChange={(e) => setFields({ ...fields, customer_email: e.target.value })} /></label>
+                  <label>Address<input value={fields.address} onChange={(e) => setFields({ ...fields, address: e.target.value })} /></label>
+                  <label>Product<input value={fields.product} onChange={(e) => setFields({ ...fields, product: e.target.value })} /></label>
+                  <label>Note<textarea rows={3} value={fields.note} onChange={(e) => setFields({ ...fields, note: e.target.value })} /></label>
+                  <div className="row"><button className="small" disabled={busy}>Save</button><button type="button" className="small ghost" onClick={() => setEdit(false)}>Cancel</button></div>
+                </form>
+              ) : (
+                <p style={{ margin: "8px 0 0", fontSize: "0.9rem" }}>
+                  {[job.customer_phone, job.customer_email, job.address].filter(Boolean).join(" · ") || <span className="muted">No contact details yet.</span>}
+                  {job.note && <><br /><span className="muted">{job.note}</span></>}
+                </p>
+              )}
+            </div>
+
+            <div className="panel">
+              <h3 style={{ margin: "0 0 8px" }}>History</h3>
+              <ul className="events">
+                {job.events.map((e) => <li key={e.id}><span>{eventText(e)}</span><span className="muted nowrap">{dayOf(e.at)}</span></li>)}
+                {!job.events.length && <li className="muted">Nothing yet.</li>}
+              </ul>
+            </div>
+
+            <div className="panel">
+              {job.cancelled_on ? (
+                <button className="small ghost" disabled={busy} onClick={() => act("/reopen")}>Reopen job</button>
+              ) : (
+                <div style={{ display: "grid", gap: 10 }}>
+                  {!job.installed_on && (
+                    <div><button className="small ghost" disabled={busy} onClick={() => act("/hold", { on_hold: !job.on_hold })}>
+                      {job.on_hold ? "Take off hold" : "Put on hold"}</button></div>
+                  )}
+                  <div className="row">
+                    <select value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Why it cancelled">
+                      <option value="">Why did it cancel?</option>
+                      {reasons.map((r) => <option key={r}>{r}</option>)}
+                    </select>
+                    <button className="small ghost" disabled={busy || !reason} style={{ color: "var(--err)" }}
+                      onClick={() => confirm(`Cancel ${job.customer_name}'s job? ${job.payday_sale_id ? "Its Payday sale will be cancelled (or clawed back if any of it was paid)." : ""}`) && act("/cancel", { reason })}>
+                      Cancel job</button>
+                  </div>
+                </div>
+              )}
+              <div style={{ marginTop: 12 }}><button className="small ghost link" onClick={remove}>Stop tracking this job</button></div>
+            </div>
+          </>
+        )}
+      </aside>
+    </>
+  );
+}

@@ -177,3 +177,36 @@ export function shiftDays(iso: string, n: number): string {
   const dt = new Date(y, m - 1, d + n);
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 }
+
+// ---- Jobs (Aftercare): from signed to installed and safe ---------------------------------------
+export type JobStage = "cooling_off" | "sold" | "scheduled" | "on_hold" | "installed" | "safe" | "cancelled";
+export const JOB_STAGE_LABEL: Record<JobStage, string> = {
+  cooling_off: "Cooling-off", sold: "Needs scheduling", scheduled: "Scheduled", on_hold: "On hold",
+  installed: "Installed", safe: "Safe", cancelled: "Cancelled",
+};
+export const OPEN_JOB_STAGES: JobStage[] = ["cooling_off", "sold", "scheduled", "on_hold", "installed"];
+export type JobRisk = { code: string; text: string };
+export type Job = {
+  id: number; quote_id: number | null; payday_sale_id: number | null; prospect_id: string | null;
+  customer_name: string; customer_phone: string | null; customer_email: string | null; address: string | null; product: string;
+  signed_on: string; cancel_window_ends: string | null; install_on: string | null; installed_on: string | null;
+  on_hold: boolean; held_at: string | null; cancelled_on: string | null; cancel_reason: string | null;
+  status_code: string; status_seen_at: string | null; last_contact_at: string | null; customer_request_at: string | null;
+  note: string; stage: JobStage; stage_label: string; risks: JobRisk[]; safe_on: string | null;
+  commission: number | null; sale_status: Status | null; status_url: string;
+};
+export type JobEvent = { id: number; kind: string; detail: Record<string, string>; at: string };
+export type JobSettings = { cancel_business_days: number; unscheduled_days: number; hold_days: number; email_alerts: boolean };
+export type JobBoard = {
+  jobs: Job[]; counts: Record<JobStage, number>; at_risk: { jobs: number; commission: number }; open: number;
+  installs_this_week: number; settings: JobSettings; cancel_reasons: string[]; free_open_jobs: number | null;
+};
+export type PublicJob = {
+  customer_first_name: string; product: string; signed_on: string; install_on: string | null; installed_on: string | null;
+  cancelled: boolean; on_hold: boolean; steps: { label: string; done: boolean }[]; company: string; rep: string; rep_phone: string;
+};
+
+/** "2026-12-08T17:00:00Z" -> "Dec 8" in the viewer's time zone. */
+export function dayOf(ts: string | null | undefined): string {
+  return ts ? new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
+}

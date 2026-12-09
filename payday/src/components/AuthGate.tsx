@@ -8,7 +8,7 @@ import { accountsLoginUrl, authConfigured, ssoEnabled, supabase } from "@/lib/su
 const SessionContext = createContext<Session | null>(null);
 export const useSession = () => useContext(SessionContext);
 
-const PUBLIC_PATHS = ["/welcome/"];
+const PUBLIC_PATHS = ["/welcome/", "/s/"];  // /s/: a customer's install status page
 
 /** Payday signs in only through HS Finest accounts (accounts.hsfinest.com); the session cookie is shared. */
 export default function AuthGate({ children }: { children: ReactNode }) {
