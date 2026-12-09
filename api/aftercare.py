@@ -47,16 +47,42 @@ OPEN_STAGES = {"cooling_off", "sold", "scheduled", "on_hold", "installed"}
 CANCEL_REASONS = ["Changed their mind", "Financing fell through", "Failed site survey", "Moved or sold the home",
                   "Went with someone else", "Couldn't reach them", "Other"]
 EVENT_KINDS = {"created", "scheduled", "installed", "hold", "resume", "cancelled", "reopened", "contact",
-               "customer_question", "customer_reschedule", "link_sent", "note", "referral_asked", "review_asked"}
+               "customer_question", "customer_reschedule", "link_sent", "note", "referral_asked", "review_asked", "step"}
 REFERRAL_URL = os.environ.get("FIRSTKNOCK_URL", "https://firstknock.hsfinest.com").rstrip("/")
-DEFAULT_SETTINGS = {"cancel_business_days": 3, "unscheduled_days": 7, "hold_days": 14, "email_alerts": True, "review_url": ""}
+DEFAULT_SETTINGS = {"cancel_business_days": 3, "unscheduled_days": 7, "hold_days": 14, "email_alerts": True, "review_url": "",
+                    "trade": "general"}
 
 JOB_FIELDS = ("id,quote_id,payday_sale_id,prospect_id,customer_name,customer_phone,customer_email,address,product,signed_on,"
               "cancel_window_ends,install_on,installed_on,on_hold,held_at,cancelled_on,cancel_reason,status_code,status_seen_at,"
               "last_contact_at,customer_request_at,note,created_at,updated_at")
 JOB_EXTRA_039 = ",referrer_id,referral_asked_at"   # migrations/039: the referral asked for once a job is Safe
 JOB_EXTRA_040 = JOB_EXTRA_039 + ",review_asked_at"  # migrations/040: the review asked for once a job is Safe
-_JOB_TIERS = (JOB_EXTRA_040, JOB_EXTRA_039, "")     # newest first, so a database a migration behind keeps working
+JOB_EXTRA_041 = JOB_EXTRA_040 + ",trade,steps"      # migrations/041: steps per trade
+_JOB_TIERS = (JOB_EXTRA_041, JOB_EXTRA_040, JOB_EXTRA_039, "")  # newest first, so a database a migration behind keeps working
+# Settings columns added by later migrations, newest first: (select suffix, keys it adds, their defaults)
+_SETTINGS_TIERS = ((",review_url,trade", ("review_url", "trade")), (",review_url", ("review_url",)), ("", ()))
+
+# Steps per trade: (key, what the rep sees, what the customer sees). "install" is the job's installed_on, so it
+# drives Safe and the clawback math as before; the other steps are days kept in the job's `steps`.
+TRADES: dict[str, dict] = {
+    "general": {"label": "General", "steps": [("install", "Installed", "Installed")]},
+    "security": {"label": "Home security", "steps": [("install", "Installed", "System installed"),
+                                                      ("activated", "Activated", "Monitoring is live")]},
+    "solar": {"label": "Solar", "steps": [("survey", "Site survey", "Site survey done"), ("permit", "Permit approved", "Permit approved"),
+                                          ("install", "Installed", "Panels installed"), ("inspection", "Inspection passed", "Inspection passed"),
+                                          ("pto", "Permission to operate", "System turned on")]},
+    "roofing": {"label": "Roofing", "steps": [("measure", "Measured", "Measurements taken"), ("permit", "Permit approved", "Permit approved"),
+                                              ("install", "Installed", "New roof installed"), ("inspection", "Final inspection", "Final inspection passed")]},
+    "hvac": {"label": "HVAC", "steps": [("survey", "Home assessment", "Home assessment done"), ("install", "Installed", "System installed"),
+                                        ("inspection", "Inspection passed", "Inspection passed")]},
+    "windows": {"label": "Windows & doors", "steps": [("measure", "Measured", "Measurements taken"), ("ordered", "Ordered", "Order placed"),
+                                                      ("install", "Installed", "Installed")]},
+    "pest": {"label": "Pest control", "steps": [("install", "First service", "First service done"),
+                                                ("follow_up", "Follow-up service", "Follow-up service done")]},
+    "internet": {"label": "Internet & TV", "steps": [("install", "Installed", "Installed"), ("activated", "Service active", "Service is active")]},
+}
+DEFAULT_TRADE = "general"
+STEP_OVERDUE_DAYS = 7  # a step after the install still not done this long after it: the job needs the rep
 
 
 def new_code(n: int = 16) -> str:
@@ -122,7 +148,49 @@ def clean_settings(body: dict) -> dict:
         return v
     return {"cancel_business_days": num("cancel_business_days", 0, 30), "unscheduled_days": num("unscheduled_days", 1, 90),
             "hold_days": num("hold_days", 1, 180), "email_alerts": body.get("email_alerts") is not False,
-            "review_url": clean_review_url(body.get("review_url"))}
+            "review_url": clean_review_url(body.get("review_url")), "trade": clean_trade(body.get("trade")) or DEFAULT_TRADE}
+
+
+def clean_trade(value) -> str | None:
+    """A trade key, or None for blank (a job then uses the rep's default)."""
+    t = str(value or "").strip()
+    if not t:
+        return None
+    if t not in TRADES:
+        raise HTTPException(422, "Pick a trade from the list.")
+    return t
+
+
+def trade_of(job: dict, prefs: dict) -> str:
+    t = job.get("trade") or prefs.get("trade") or DEFAULT_TRADE
+    return t if t in TRADES else DEFAULT_TRADE
+
+
+def job_steps(job: dict, trade: str) -> list[dict]:
+    """The trade's steps with the day each was done. Steps before the install count as done once it's installed."""
+    done = job.get("steps") if isinstance(job.get("steps"), dict) else {}
+    installed = job.get("installed_on")
+    keys = [k for k, _, _ in TRADES[trade]["steps"]]
+    before = keys[:keys.index("install")]
+    out = []
+    for key, label, customer in TRADES[trade]["steps"]:
+        on = installed if key == "install" else done.get(key)
+        out.append({"key": key, "label": label, "customer_label": customer, "done_on": on,
+                    "done": bool(on) or (key in before and bool(installed)), "after_install": key not in before and key != "install"})
+    return out
+
+
+def next_step(steps: list[dict]) -> dict | None:
+    return next((st for st in steps if not st["done"]), None)
+
+
+def clean_step(trade: str, key: str) -> dict:
+    step = next((st for st in TRADES[trade]["steps"] if st[0] == key), None)
+    if not step:
+        raise HTTPException(422, "That step isn't part of this job's trade.")
+    if key == "install":
+        raise HTTPException(422, "Use Mark installed for the install.")
+    return {"key": step[0], "label": step[1]}
 
 
 def clean_review_url(value) -> str:
@@ -148,6 +216,8 @@ def clean_job(body: dict, partial: bool = False) -> dict:
         out["product"] = str(body.get("product") or "").strip()[:200]
     if "note" in body or not partial:
         out["note"] = str(body.get("note") or "").strip()[:4000]
+    if "trade" in body:
+        out["trade"] = clean_trade(body.get("trade"))
     if "customer_name" in body or not partial:
         name = str(body.get("customer_name") or "").strip()[:120]
         if not name:
@@ -223,6 +293,12 @@ def risks(job: dict, today: date, prefs: dict, sale: dict | None = None) -> list
     held = _local_day(job.get("held_at"))
     if st == "on_hold" and held and (today - held).days >= int(prefs.get("hold_days") or 14):
         out.append({"code": "long_hold", "text": f"On hold for {_days((today - held).days)}. Jobs left on hold tend to cancel."})
+    installed = _d(job.get("installed_on"))
+    if st == "installed" and installed and "steps" in job and (today - installed).days >= STEP_OVERDUE_DAYS:
+        waiting = next_step(job_steps(job, trade_of(job, prefs)))
+        if waiting and waiting["after_install"]:
+            out.append({"code": f"step_overdue:{waiting['key']}",
+                        "text": f"Installed {_days((today - installed).days)} ago and {waiting['label']} isn't checked off yet."})
     return out
 
 
@@ -260,7 +336,11 @@ def enrich(job: dict, today: date, prefs: dict, sale: dict | None) -> dict:
     st = stage(job, today, sale)
     s = safe_on(job, sale)
     commission = round(float((sale or {}).get("commission") or 0), 2) if (sale or {}).get("status") in ("pending", "paid", None) else 0.0
+    trade = trade_of(job, prefs)
+    steps = job_steps(job, trade) if "steps" in job else None   # None before migration 041
+    nxt = next_step(steps) if steps and st not in ("cancelled",) else None
     return {**job, "stage": st, "stage_label": STAGE_LABEL[st], "risks": risks(job, today, prefs, sale),
+            "trade_used": trade, "step_list": steps, "next_step": nxt["label"] if nxt else None,
             "safe_on": s.isoformat() if s else None, "commission": commission if sale else None,
             "sale_status": (sale or {}).get("status"), "status_url": f"{PAYDAY_URL}/s/?c={job['status_code']}",
             "referral_ready": referral_ready(job, st), "review_ready": review_ready(job, st)}
@@ -312,10 +392,20 @@ def cancel_status(sale: dict, payouts: list[dict]) -> str:
     return "cancelled"
 
 
-def public_view(job: dict, profile: dict) -> dict:
-    """What the customer sees: progress, install date and who to call. No money, no Payday."""
-    steps = [("Signed", True), ("Install scheduled", bool(job.get("install_on")) or bool(job.get("installed_on"))),
-             ("Installed", bool(job.get("installed_on")))]
+def public_view(job: dict, profile: dict, prefs: dict | None = None) -> dict:
+    """What the customer sees: progress, install date and who to call. No money, no Payday. With migration 041 the
+    steps follow the job's trade (solar: survey, permit, install, inspection, turned on)."""
+    installed = bool(job.get("installed_on"))
+    scheduled = ("Install scheduled", bool(job.get("install_on")) or installed)
+    if "steps" in job:
+        trade_steps = job_steps(job, trade_of(job, prefs or {}))
+        steps = [("Signed", True)]
+        for st in trade_steps:
+            if st["key"] == "install":
+                steps.append(scheduled)
+            steps.append((st["customer_label"], st["done"]))
+    else:
+        steps = [("Signed", True), scheduled, ("Installed", installed)]
     first = (job.get("customer_name") or "").split()[0] if job.get("customer_name") else ""
     return {"customer_first_name": first, "product": job.get("product") or "", "signed_on": job.get("signed_on"),
             "install_on": job.get("install_on"), "installed_on": job.get("installed_on"),
@@ -453,12 +543,11 @@ def now_iso() -> str:
 def get_prefs(settings: Settings, user_id: str, with_state: bool = False) -> dict:
     cols = "cancel_business_days,unscheduled_days,hold_days,email_alerts" + (",alert_keys,alerted_on" if with_state else "")
 
-    def get(extra):
-        return requests.get(_url(settings, "aftercare_settings"), headers=_headers(settings),
-                            params={"select": cols + extra, "user_id": f"eq.{user_id}"}, timeout=20)
-    r = get(",review_url")
-    if _missing_column(r):  # before migration 040
-        r = get("")
+    for extra, _keys in _SETTINGS_TIERS:  # newest columns first, older ones while a migration isn't run
+        r = requests.get(_url(settings, "aftercare_settings"), headers=_headers(settings),
+                         params={"select": cols + extra, "user_id": f"eq.{user_id}"}, timeout=20)
+        if not _missing_column(r):
+            break
     _check(r)
     rows = r.json()
     return {**DEFAULT_SETTINGS, **({"alert_keys": [], "alerted_on": None} if with_state else {}), **(rows[0] if rows else {})}
@@ -468,11 +557,17 @@ def save_prefs(settings: Settings, user_id: str, prefs: dict) -> dict:
     def post(row):
         return requests.post(_url(settings, "aftercare_settings"), headers=_headers(settings, {"Prefer": "resolution=merge-duplicates"}),
                              params={"on_conflict": "user_id"}, json=[{**row, "user_id": user_id, "updated_at": now_iso()}], timeout=20)
+    newest = set(_SETTINGS_TIERS[0][1])
     r = post(prefs)
-    if "review_url" in prefs and _missing_column(r):  # before migration 040
-        if prefs["review_url"]:
+    for _extra, keys in _SETTINGS_TIERS[1:]:
+        if not (_missing_column(r) and newest & prefs.keys()):
+            break
+        dropped = {k for k in newest - set(keys) if k in prefs}   # columns a migration behind doesn't have yet
+        if prefs.get("trade", DEFAULT_TRADE) != DEFAULT_TRADE and "trade" in dropped:
+            raise HTTPException(503, "Run migrations/041_aftercare_trade_steps.sql in Supabase to pick a trade.")
+        if prefs.get("review_url") and "review_url" in dropped:
             raise HTTPException(503, "Run migrations/040_aftercare_reviews.sql in Supabase to save a review link.")
-        r = post({k: v for k, v in prefs.items() if k != "review_url"})
+        r = post({k: v for k, v in prefs.items() if k not in dropped})
     _check(r)
     return get_prefs(settings, user_id)
 
@@ -565,8 +660,9 @@ def by_code(settings: Settings, code: str) -> dict:
     broken = HTTPException(404, "This status link isn't working. Ask the person who sent it for a new one.")
     if not CODE_RE.match(code or ""):
         raise broken
-    r = requests.get(_url(settings, "aftercare_jobs"), headers=_headers(settings),
-                     params={"select": JOB_FIELDS + ",owner_user_id,owner_email", "status_code": f"eq.{code}"}, timeout=20)  # no 039 columns needed
+    r = _with_fields(lambda fields: requests.get(_url(settings, "aftercare_jobs"), headers=_headers(settings),
+                                                 params={"select": fields + ",owner_user_id,owner_email", "status_code": f"eq.{code}"},
+                                                 timeout=20))
     _check(r)
     rows = r.json()
     if not rows:
