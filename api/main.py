@@ -97,6 +97,8 @@ from api.cache import cached, cached_or_stale
 from api.settings import Settings, load_settings
 
 log = logging.getLogger("api")
+# Uvicorn's own logger prints at INFO on Render; the "api" logger shows warnings only (no logging set-up).
+demo_log = logging.getLogger("uvicorn.error")
 from prospecting_core import PRODUCT_PROFILES
 
 VERSION = "1.0.0"
@@ -1011,7 +1013,7 @@ def public_demo(body: DemoIn, request: Request) -> dict:
     rows = discover_core.parse_listings(elements, trades.get(trade)["profile"])
     want = area.split(",")[0].strip().lower()
     rows = [r for r in rows if (r["city"].strip().lower() == want if r.get("city") else likely_city(r, want))]
-    log.info("Demo search: trade=%s area=%s found=%d", trade, area, len(rows))
+    demo_log.info("Demo search: trade=%s area=%s found=%d", trade, area, len(rows))
     return {"area": area, "trade": trade, "trade_label": trades.get(trade)["label"], "count": len(rows),
             **sales_demo.shape(rows, trade), "stale_since": stale_label(stale)}
 
@@ -1035,6 +1037,7 @@ def public_sales_chat(body: SalesChatIn, request: Request) -> dict:
     limits.limit(f"chat:{ip}", 30, 3600, "That's a lot of questions for one hour. Start free and try it yourself.")
     limits.limit("chat:all", 2000, 86400, "Chat is busy today. Start free and look around, no card needed.")
     reply = sales_demo.chat([m.model_dump() for m in body.messages], body.context)
+    demo_log.info("Sales chat: turn=%d answered=%s", sum(m.role == "user" for m in body.messages), bool(reply))
     if not reply:
         raise HTTPException(502, "Couldn't answer that just now. Try again, or start free and look around.")
     return {"reply": reply}

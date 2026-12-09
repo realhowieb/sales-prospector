@@ -38,7 +38,9 @@ class DemoTests(unittest.TestCase):
         els = [node(i, f"Cafe {i}", 37.44 + i * 0.001, -122.16) for i in range(1, 15)] + [node(99, "Elsewhere", 37.39, -122.08, "Mountain View")]
         with mock.patch.object(main, "geocode_area", return_value=(37.36, -122.19, 37.47, -122.09)), \
                 mock.patch.object(main, "discover_fetch", return_value=els):
-            r = self.client.post("/v1/public/demo", json={"trade": "pos", "area": "Palo Alto, CA"})
+            with self.assertLogs("uvicorn.error", "INFO") as logs:
+                r = self.client.post("/v1/public/demo", json={"trade": "pos", "area": "Palo Alto, CA"})
+        self.assertIn("Demo search: trade=pos area=Palo Alto, CA found=14", logs.output[-1])
         self.assertEqual(r.status_code, 200)
         body = r.json()
         self.assertEqual((body["count"], len(body["leads"]), len(body["route"])), (14, 10, 5))   # Mountain View dropped
