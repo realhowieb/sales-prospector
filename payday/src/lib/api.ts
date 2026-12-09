@@ -194,12 +194,14 @@ export type Job = {
   status_code: string; status_seen_at: string | null; last_contact_at: string | null; customer_request_at: string | null;
   note: string; stage: JobStage; stage_label: string; risks: JobRisk[]; safe_on: string | null;
   commission: number | null; sale_status: Status | null; status_url: string;
+  referral_ready: boolean; referrer_id?: number | null; referral_asked_at?: string | null;
 };
+export type JobReferral = { link: string; message: string; reward: string | null; active: boolean; friends: number; asked_at: string | null };
 export type JobEvent = { id: number; kind: string; detail: Record<string, string>; at: string };
 export type JobSettings = { cancel_business_days: number; unscheduled_days: number; hold_days: number; email_alerts: boolean };
 export type JobBoard = {
   jobs: Job[]; counts: Record<JobStage, number>; at_risk: { jobs: number; commission: number }; open: number;
-  installs_this_week: number; settings: JobSettings; cancel_reasons: string[]; free_open_jobs: number | null;
+  installs_this_week: number; referral_ready: number; settings: JobSettings; cancel_reasons: string[]; free_open_jobs: number | null;
 };
 export type PublicJob = {
   customer_first_name: string; product: string; signed_on: string; install_on: string | null; installed_on: string | null;

@@ -133,6 +133,21 @@ export default function Jobs() {
             </section>
           )}
 
+          {board.referral_ready > 0 && (
+            <section className="panel referral-ready" style={{ marginBottom: 14 }}>
+              <h2>Ready for a referral</h2>
+              <p className="muted" style={{ margin: "0 0 8px" }}>Installed and safe from clawback. Happy customers, the best time to ask for friends.</p>
+              <div className="needs-list">
+                {jobs.filter((j) => j.referral_ready).map((j) => (
+                  <button key={j.id} className="job-card" onClick={() => setOpen(j.id)} style={{ marginBottom: 0 }}>
+                    <b>{j.customer_name}</b>
+                    <span className="meta">{[j.product, j.installed_on ? `installed ${day(j.installed_on)}` : ""].filter(Boolean).join(" · ")} · Ask for a referral →</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
           {!jobs.length ? (
             <div className="panel">
               <p style={{ margin: 0 }}>No jobs yet. When a customer signs a quote in <a href="https://closer.hsfinest.com">Closer</a>, it shows up here on its own.

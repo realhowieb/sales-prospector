@@ -43,7 +43,7 @@ GET /v1/payday/won                    FirstKnock leads marked Won that aren't lo
 GET/POST /v1/payday/rules · PUT/DELETE /v1/payday/rules/{id} · POST /v1/payday/rules/parse   payout rules
 GET /v1/payday/timeline · PUT /v1/payday/payouts/{id} · GET /v1/payday/audit?start&end
 GET/POST /v1/payday/jobs · GET/PUT/DELETE /v1/payday/jobs/{id} · GET/PUT /v1/payday/jobs-settings   Jobs (Aftercare)
-POST /v1/payday/jobs/{id}/installed|cancel|reopen|hold|contact|link-sent
+POST /v1/payday/jobs/{id}/installed|cancel|reopen|hold|contact|link-sent|referral
 GET /v1/public/job/{code} · POST /v1/public/job/{code}/message   the customer's install status page (no sign-in)
 Crew (crew.hsfinest.com, teams for sales managers):
 GET/POST/PUT/DELETE /v1/crew · POST /v1/crew/join · POST /v1/crew/leave · POST /v1/crew/code
@@ -1963,6 +1963,10 @@ class JobSettingsIn(BaseModel):
     email_alerts: bool = True
 
 
+class JobReferral(BaseModel):
+    reward: str = Field("", max_length=120)  # what the rep promises per friend who signs up, e.g. "a $50 gift card"
+
+
 class JobMessage(BaseModel):
     kind: Literal["question", "reschedule"]
     text: str = Field(..., max_length=1000)
@@ -2020,7 +2024,50 @@ def jobs_settings_put(body: JobSettingsIn, user: User = Depends(current_user), s
 def jobs_get(job_id: int, today: date | None = None, user: User = Depends(current_user),
              settings: Settings = Depends(get_settings)) -> dict:
     job = care.get_job(settings, user, job_id)
-    return {**_job_view(settings, user, job, local_today(today)), "events": care.list_events(settings, user, job_id)}
+    return {**_job_view(settings, user, job, local_today(today)), "events": care.list_events(settings, user, job_id),
+            "referral": _job_referral(settings, user, job)}
+
+
+def _job_referral(settings: Settings, user: User, job: dict) -> dict | None:
+    """The referral link this job made, its message, and how many friends signed up through it."""
+    if not job.get("referrer_id"):
+        return None
+    try:
+        ref = next((r for r in ref_mod.list_referrers(settings, user) if r["id"] == job["referrer_id"]), None)
+        if not ref:
+            return None
+        friends = sum(1 for f in ref_mod.list_referrals(settings, user) if f.get("referrer_id") == ref["id"])
+    except HTTPException:
+        return None
+    link = care.referral_link(ref["code"])
+    return {"link": link, "message": care.referral_message(job, link, ref.get("reward")), "reward": ref.get("reward"),
+            "active": ref.get("active"), "friends": friends, "asked_at": job.get("referral_asked_at")}
+
+
+@app.post("/v1/payday/jobs/{job_id}/referral")
+def jobs_referral(job_id: int, body: JobReferral, today: date | None = None, user: User = Depends(current_user),
+                  settings: Settings = Depends(get_settings)) -> dict:
+    """Ask a happy customer for referrals: make (or reuse) their Referrals link and hand back a message to send.
+    Friends who use it land in the rep's FirstKnock pipeline, as with any referral link."""
+    job = care.get_job(settings, user, job_id)
+    if "referrer_id" not in job:
+        raise HTTPException(503, "Run migrations/039_aftercare_referrals.sql in Supabase to ask for referrals from Jobs.")
+    if job.get("cancelled_on") or not job.get("installed_on"):
+        raise HTTPException(409, "Ask for referrals once the job is installed.")
+    existing = _job_referral(settings, user, job)
+    if not existing or not existing["active"]:
+        if not user.pro and sum(1 for r in ref_mod.list_referrers(settings, user) if r.get("active")) >= ref_mod.FREE_ACTIVE_LINKS:
+            raise HTTPException(402, f"Free accounts can have {ref_mod.FREE_ACTIVE_LINKS} referral links on at a time. Turn one off "
+                                     f"in FirstKnock's Referrals, or upgrade to {billing.PLAN_NAME} for unlimited.")
+        contact = job.get("customer_phone") or job.get("customer_email")
+        ref = ref_mod.create_referrer(settings, user, ref_mod.clean_referrer(
+            {"customer_name": job["customer_name"], "customer_contact": contact, "reward": body.reward,
+             "note": f"From Payday Jobs: {job.get('product') or 'job'} installed {job['installed_on']}"}))
+        job = care.update_job(settings, user, job_id, {"referrer_id": ref["id"], "referral_asked_at": care.now_iso()})
+        care.add_event(settings, user, job_id, "referral_asked", {"reward": body.reward} if body.reward else {})
+    elif not job.get("referral_asked_at"):
+        job = care.update_job(settings, user, job_id, {"referral_asked_at": care.now_iso()})
+    return {**_job_view(settings, user, job, local_today(today)), "referral": _job_referral(settings, user, job)}
 
 
 @app.put("/v1/payday/jobs/{job_id}")

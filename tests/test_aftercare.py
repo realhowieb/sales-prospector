@@ -229,3 +229,85 @@ class JobRouteTests(unittest.TestCase):
         self.assertEqual(r.json(), {"ok": True, "emailed": True})
         rec.assert_called_once()
         self.assertIn("wants to reschedule", send.call_args.args[2])
+
+
+@unittest.skipIf(a is None, "fastapi not installed")
+class ReferralLogicTests(unittest.TestCase):
+    def test_ready_once_safe_and_not_asked(self):
+        safe = job(installed_on="2026-12-01", referral_asked_at=None)
+        self.assertTrue(a.enrich(safe, TODAY, PREFS, None)["referral_ready"])
+        self.assertFalse(a.enrich({**safe, "referral_asked_at": "2026-12-02T00:00:00Z"}, TODAY, PREFS, None)["referral_ready"])
+        sale = {"id": 9, "sold_on": "2026-12-01", "clawback_days": 30, "commission": 800, "status": "pending"}
+        self.assertFalse(a.enrich(safe, TODAY, PREFS, sale)["referral_ready"])   # still inside the clawback window
+        b = a.board([safe], [], TODAY, PREFS)
+        self.assertEqual(b["referral_ready"], 1)
+        self.assertIn("1:referral_ready", [i["key"] for i in a.alert_items(b["jobs"], TODAY)])
+
+    def test_message(self):
+        link = a.referral_link("abcdefghjk")
+        self.assertTrue(link.endswith("/r/?c=abcdefghjk"))
+        msg = a.referral_message(job(product="your security system"), link, "a $50 gift card")
+        self.assertTrue(msg.startswith("Hi Dana, glad your security system is all set up"))
+        self.assertIn("I'll send you a $50 gift card for each friend", msg)
+        self.assertTrue(msg.endswith(link))
+        self.assertNotIn("thank-you", a.referral_message(job(), link))
+
+
+@unittest.skipIf(a is None or main is None, "fastapi not installed")
+class ReferralRouteTests(unittest.TestCase):
+    def setUp(self):
+        limits.reset()
+        self.user = User(id="u-1", email="rep@example.com", pro=False)
+        main.app.dependency_overrides[current_user] = lambda: self.user
+        main.app.dependency_overrides[get_settings] = lambda: SETTINGS
+        self.client = TestClient(main.app)
+
+    def tearDown(self):
+        main.app.dependency_overrides.clear()
+
+    def test_makes_a_referral_link_once(self):
+        installed = job(installed_on="2026-11-01", referrer_id=None, referral_asked_at=None, payday_sale_id=None, product="Home security")
+        ref = {"id": 41, "code": "abcdefghjk", "reward": "a $50 gift card", "active": True}
+        with mock.patch.object(a, "get_job", return_value=installed), \
+                mock.patch.object(main.ref_mod, "list_referrers", side_effect=[[], [ref]]), \
+                mock.patch.object(main.ref_mod, "list_referrals", return_value=[{"referrer_id": 41}, {"referrer_id": 7}]), \
+                mock.patch.object(main.ref_mod, "create_referrer", return_value=ref) as create, \
+                mock.patch.object(a, "update_job", return_value={**installed, "referrer_id": 41, "referral_asked_at": "2026-12-08T00:00:00Z"}) as upd, \
+                mock.patch.object(a, "add_event"), mock.patch.object(a, "get_prefs", return_value=dict(PREFS)), \
+                mock.patch.object(payday, "list_sales", return_value=[]):
+            r = self.client.post("/v1/payday/jobs/1/referral?today=2026-12-08", json={"reward": "a $50 gift card"})
+        self.assertEqual(r.status_code, 200, r.text)
+        row = create.call_args.args[2]
+        self.assertEqual((row["customer_name"], row["reward"]), ("Dana Lee", "a $50 gift card"))
+        self.assertEqual(upd.call_args.args[3]["referrer_id"], 41)
+        out = r.json()
+        self.assertFalse(out["referral_ready"])
+        self.assertEqual(out["referral"]["friends"], 1)
+        self.assertTrue(out["referral"]["message"].endswith("/r/?c=abcdefghjk"))
+
+    def test_refuses_before_install_and_before_migration(self):
+        with mock.patch.object(a, "get_job", return_value=job(referrer_id=None)):
+            self.assertEqual(self.client.post("/v1/payday/jobs/1/referral", json={}).status_code, 409)
+        with mock.patch.object(a, "get_job", return_value=job(installed_on="2026-11-01")):   # no 039 columns
+            self.assertEqual(self.client.post("/v1/payday/jobs/1/referral", json={}).status_code, 503)
+
+    def test_free_link_limit(self):
+        installed = job(installed_on="2026-11-01", referrer_id=None, referral_asked_at=None)
+        on = [{"id": i, "active": True} for i in range(3)]
+        with mock.patch.object(a, "get_job", return_value=installed), mock.patch.object(main.ref_mod, "list_referrers", return_value=on):
+            self.assertEqual(self.client.post("/v1/payday/jobs/1/referral", json={}).status_code, 402)
+
+
+@unittest.skipIf(a is None, "fastapi not installed")
+class ColumnFallbackTests(unittest.TestCase):
+    def test_falls_back_without_migration_039(self):
+        a._extra.update(ok=True, checked=0.0)
+        missing = mock.Mock(status_code=400, text='column aftercare_jobs.referrer_id does not exist')
+        ok = mock.Mock(status_code=200, text="[]")
+        calls = []
+        r = a._with_fields(lambda f: calls.append(f) or (missing if "referrer_id" in f else ok))
+        self.assertIs(r, ok)
+        self.assertEqual(len(calls), 2)
+        a._with_fields(lambda f: calls.append(f) or ok)
+        self.assertNotIn("referrer_id", calls[-1])   # remembered, no wasted request
+        a._extra.update(ok=True, checked=0.0)

@@ -47,12 +47,14 @@ OPEN_STAGES = {"cooling_off", "sold", "scheduled", "on_hold", "installed"}
 CANCEL_REASONS = ["Changed their mind", "Financing fell through", "Failed site survey", "Moved or sold the home",
                   "Went with someone else", "Couldn't reach them", "Other"]
 EVENT_KINDS = {"created", "scheduled", "installed", "hold", "resume", "cancelled", "reopened", "contact",
-               "customer_question", "customer_reschedule", "link_sent", "note"}
+               "customer_question", "customer_reschedule", "link_sent", "note", "referral_asked"}
+REFERRAL_URL = os.environ.get("FIRSTKNOCK_URL", "https://firstknock.hsfinest.com").rstrip("/")
 DEFAULT_SETTINGS = {"cancel_business_days": 3, "unscheduled_days": 7, "hold_days": 14, "email_alerts": True}
 
 JOB_FIELDS = ("id,quote_id,payday_sale_id,prospect_id,customer_name,customer_phone,customer_email,address,product,signed_on,"
               "cancel_window_ends,install_on,installed_on,on_hold,held_at,cancelled_on,cancel_reason,status_code,status_seen_at,"
               "last_contact_at,customer_request_at,note,created_at,updated_at")
+JOB_EXTRA_039 = ",referrer_id,referral_asked_at"   # migrations/039: the referral asked for once a job is Safe
 
 
 def new_code(n: int = 16) -> str:
@@ -211,23 +213,44 @@ def risks(job: dict, today: date, prefs: dict, sale: dict | None = None) -> list
     return out
 
 
+def referral_ready(job: dict, st: str) -> bool:
+    """Safe from clawback and no referral asked yet: the moment to ask a happy customer for friends."""
+    return st == "safe" and not job.get("referral_asked_at")
+
+
+def referral_link(code: str) -> str:
+    return f"{REFERRAL_URL}/r/?c={code}"
+
+
+def referral_message(job: dict, link: str, reward: str | None = None) -> str:
+    """The text the rep sends (they can edit it before it goes)."""
+    first = (job.get("customer_name") or "").split()[0] if job.get("customer_name") else ""
+    what = job.get("product") or "everything"
+    thanks = f" As a thank-you, I'll send you {reward} for each friend who signs up." if reward else ""
+    return (f"Hi {first}, glad {what} is all set up and working well! If you know anyone who'd like the same, "
+            f"would you pass along my link? They'll get the same care you did.{thanks} {link}").replace("Hi ,", "Hi,")
+
+
 def enrich(job: dict, today: date, prefs: dict, sale: dict | None) -> dict:
     st = stage(job, today, sale)
     s = safe_on(job, sale)
     commission = round(float((sale or {}).get("commission") or 0), 2) if (sale or {}).get("status") in ("pending", "paid", None) else 0.0
     return {**job, "stage": st, "stage_label": STAGE_LABEL[st], "risks": risks(job, today, prefs, sale),
             "safe_on": s.isoformat() if s else None, "commission": commission if sale else None,
-            "sale_status": (sale or {}).get("status"), "status_url": f"{PAYDAY_URL}/s/?c={job['status_code']}"}
+            "sale_status": (sale or {}).get("status"), "status_url": f"{PAYDAY_URL}/s/?c={job['status_code']}",
+            "referral_ready": referral_ready(job, st)}
 
 
 def board(jobs: list[dict], sales: list[dict], today: date, prefs: dict) -> dict:
     by_sale = {s["id"]: s for s in sales}
     rows = [enrich(j, today, prefs, by_sale.get(j.get("payday_sale_id"))) for j in jobs]
     flagged = [r for r in rows if r["risks"]]
+    ready = [r for r in rows if r["referral_ready"]]
     counts = {st: sum(1 for r in rows if r["stage"] == st) for st in STAGES}
     return {"jobs": rows, "counts": counts,
             "at_risk": {"jobs": len(flagged), "commission": round(sum(r["commission"] or 0 for r in flagged), 2)},
             "open": sum(1 for r in rows if r["stage"] in OPEN_STAGES),
+            "referral_ready": len(ready),
             "installs_this_week": sum(1 for r in rows if r["stage"] == "scheduled" and (d := _d(r.get("install_on")))
                                       and today <= d <= today + timedelta(days=6))}
 
@@ -310,6 +333,9 @@ def alert_items(rows: list[dict], today: date) -> list[dict]:
             items.append({"key": f"{r['id']}:{rk['code']}", "job": r, "text": rk["text"]})
         if r["stage"] == "scheduled" and _d(r.get("install_on")) == today:
             items.append({"key": f"{r['id']}:install_today:{today.isoformat()}", "job": r, "text": "Install is today."})
+        if r.get("referral_ready"):
+            items.append({"key": f"{r['id']}:referral_ready", "job": r,
+                          "text": "Safe from clawback now. A good time to ask for a referral."})
     return items
 
 
@@ -367,6 +393,27 @@ def _url(settings: Settings, table: str) -> str:
     return f"{settings.supabase_url}/rest/v1/{table}"
 
 
+_extra = {"ok": True, "checked": 0.0}
+
+
+def _missing_column(r) -> bool:
+    return r.status_code == 400 and ("column" in r.text.lower() or "42703" in r.text or "PGRST204" in r.text)
+
+
+def _with_fields(call):
+    """Run `call(select)` with the migration-039 columns, falling back to the older ones until it's run
+    (checked again every 10 minutes, so running it needs no restart)."""
+    import time  # noqa: PLC0415
+
+    if not _extra["ok"] and time.time() - _extra["checked"] > 600:
+        _extra["ok"] = True
+    r = call(JOB_FIELDS + (JOB_EXTRA_039 if _extra["ok"] else ""))
+    if _extra["ok"] and _missing_column(r):
+        _extra.update(ok=False, checked=time.time())
+        r = call(JOB_FIELDS)
+    return r
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -392,16 +439,16 @@ def save_alert_state(settings: Settings, user_id: str, keys: list[str], today: d
 
 
 def list_jobs(settings: Settings, user: User) -> list[dict]:
-    r = requests.get(_url(settings, "aftercare_jobs"), headers=_headers(settings),
-                     params={"select": JOB_FIELDS, "owner_user_id": f"eq.{user.id}", "order": "signed_on.desc,id.desc",
-                             "limit": "2000"}, timeout=20)
+    r = _with_fields(lambda f: requests.get(_url(settings, "aftercare_jobs"), headers=_headers(settings),
+                                            params={"select": f, "owner_user_id": f"eq.{user.id}", "order": "signed_on.desc,id.desc",
+                                                    "limit": "2000"}, timeout=20))
     _check(r)
     return r.json()
 
 
 def get_job(settings: Settings, user: User, job_id: int) -> dict:
-    r = requests.get(_url(settings, "aftercare_jobs"), headers=_headers(settings),
-                     params={"select": JOB_FIELDS, "owner_user_id": f"eq.{user.id}", "id": f"eq.{job_id}"}, timeout=20)
+    r = _with_fields(lambda f: requests.get(_url(settings, "aftercare_jobs"), headers=_headers(settings),
+                                            params={"select": f, "owner_user_id": f"eq.{user.id}", "id": f"eq.{job_id}"}, timeout=20))
     _check(r)
     rows = r.json()
     if not rows:
@@ -412,9 +459,9 @@ def get_job(settings: Settings, user: User, job_id: int) -> dict:
 def job_for_sale(settings: Settings, user: User, sale_id: int) -> dict | None:
     """The job tracking a Payday sale, or None (also when Jobs can't be reached: the sale itself still saves)."""
     try:
-        r = requests.get(_url(settings, "aftercare_jobs"), headers=_headers(settings),
-                         params={"select": JOB_FIELDS, "owner_user_id": f"eq.{user.id}", "payday_sale_id": f"eq.{sale_id}"},
-                         timeout=20)
+        r = _with_fields(lambda f: requests.get(_url(settings, "aftercare_jobs"), headers=_headers(settings),
+                                                params={"select": f, "owner_user_id": f"eq.{user.id}",
+                                                        "payday_sale_id": f"eq.{sale_id}"}, timeout=20))
         if r.status_code >= 400:
             return None  # before migration 038: there are no jobs to keep in step
         rows = r.json()
@@ -426,8 +473,9 @@ def job_for_sale(settings: Settings, user: User, sale_id: int) -> dict | None:
 
 def create_job(settings: Settings, user: User, job: dict) -> dict:
     row = {**job, "owner_user_id": user.id, "owner_email": user.email or "", "status_code": new_code()}
-    r = requests.post(_url(settings, "aftercare_jobs"), headers=_headers(settings, {"Prefer": "return=representation"}),
-                      params={"select": JOB_FIELDS}, json=[row], timeout=20)
+    r = _with_fields(lambda f: requests.post(_url(settings, "aftercare_jobs"),
+                                             headers=_headers(settings, {"Prefer": "return=representation"}),
+                                             params={"select": f}, json=[row], timeout=20))
     _check(r)
     created = r.json()[0]
     add_event(settings, user, created["id"], "created", {"from": "closer" if job.get("quote_id") else
@@ -436,9 +484,10 @@ def create_job(settings: Settings, user: User, job: dict) -> dict:
 
 
 def update_job(settings: Settings, user: User, job_id: int, fields: dict) -> dict:
-    r = requests.patch(_url(settings, "aftercare_jobs"), headers=_headers(settings, {"Prefer": "return=representation"}),
-                       params={"id": f"eq.{job_id}", "owner_user_id": f"eq.{user.id}", "select": JOB_FIELDS},
-                       json={**fields, "updated_at": now_iso()}, timeout=20)
+    r = _with_fields(lambda f: requests.patch(_url(settings, "aftercare_jobs"),
+                                              headers=_headers(settings, {"Prefer": "return=representation"}),
+                                              params={"id": f"eq.{job_id}", "owner_user_id": f"eq.{user.id}", "select": f},
+                                              json={**fields, "updated_at": now_iso()}, timeout=20))
     _check(r)
     rows = r.json()
     if not rows:
@@ -474,7 +523,7 @@ def by_code(settings: Settings, code: str) -> dict:
     if not CODE_RE.match(code or ""):
         raise broken
     r = requests.get(_url(settings, "aftercare_jobs"), headers=_headers(settings),
-                     params={"select": JOB_FIELDS + ",owner_user_id,owner_email", "status_code": f"eq.{code}"}, timeout=20)
+                     params={"select": JOB_FIELDS + ",owner_user_id,owner_email", "status_code": f"eq.{code}"}, timeout=20)  # no 039 columns needed
     _check(r)
     rows = r.json()
     if not rows:
