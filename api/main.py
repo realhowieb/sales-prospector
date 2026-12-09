@@ -43,7 +43,7 @@ GET /v1/payday/won                    FirstKnock leads marked Won that aren't lo
 GET/POST /v1/payday/rules · PUT/DELETE /v1/payday/rules/{id} · POST /v1/payday/rules/parse   payout rules
 GET /v1/payday/timeline · PUT /v1/payday/payouts/{id} · GET /v1/payday/audit?start&end
 GET/POST /v1/payday/jobs · GET/PUT/DELETE /v1/payday/jobs/{id} · GET/PUT /v1/payday/jobs-settings   Jobs (Aftercare)
-POST /v1/payday/jobs/{id}/installed|cancel|reopen|hold|contact|link-sent|referral|review-asked
+POST /v1/payday/jobs/{id}/installed|cancel|reopen|hold|contact|link-sent|referral|review-asked|step
 GET /v1/public/job/{code} · POST /v1/public/job/{code}/message   the customer's install status page (no sign-in)
 Crew (crew.hsfinest.com, teams for sales managers):
 GET/POST/PUT/DELETE /v1/crew · POST /v1/crew/join · POST /v1/crew/leave · POST /v1/crew/code
@@ -1938,6 +1938,13 @@ class JobEdit(BaseModel):
     product: str | None = Field(None, max_length=200)
     install_on: date | None = None
     note: str | None = Field(None, max_length=4000)
+    trade: str | None = Field(None, max_length=20)  # blank: the rep's default trade (needs migration 041)
+
+
+class JobStep(BaseModel):
+    key: str = Field(..., max_length=20)
+    done: bool = True
+    on: date | None = None  # the day it was done; today when left out
 
 
 class JobInstalled(BaseModel):
@@ -1962,6 +1969,7 @@ class JobSettingsIn(BaseModel):
     hold_days: int = Field(14, ge=1, le=180)
     email_alerts: bool = True
     review_url: str = Field("", max_length=500)  # where reviews go: Google Business review link, Yelp...
+    trade: str = Field("general", max_length=20)  # whose steps jobs follow (care.TRADES)
 
 
 class JobReferral(BaseModel):
@@ -1986,6 +1994,7 @@ def jobs_list(today: date | None = None, user: User = Depends(current_user), set
     prefs = care.get_prefs(settings, user.id)
     out = care.board(care.list_jobs(settings, user), payday.list_sales(settings, user), t, prefs)
     return {**out, "settings": prefs, "stages": care.STAGE_LABEL, "cancel_reasons": care.CANCEL_REASONS,
+            "trades": [{"key": k, "label": t["label"], "steps": [label for _, label, _ in t["steps"]]} for k, t in care.TRADES.items()],
             "free_open_jobs": None if user.pro else care.FREE_OPEN_JOBS}
 
 
@@ -2035,6 +2044,29 @@ def _job_review(settings: Settings, user: User, job: dict) -> dict | None:
         return None
     url = care.get_prefs(settings, user.id).get("review_url") or None
     return {"url": url, "message": care.review_message(job, url) if url else None, "asked_at": job.get("review_asked_at")}
+
+
+@app.post("/v1/payday/jobs/{job_id}/step")
+def jobs_step(job_id: int, body: JobStep, today: date | None = None, user: User = Depends(current_user),
+              settings: Settings = Depends(get_settings)) -> dict:
+    """Tick (or untick) one of the trade's steps other than the install, e.g. permit approved or system activated."""
+    t = local_today(today)
+    job = care.get_job(settings, user, job_id)
+    if "steps" not in job:
+        raise HTTPException(503, "Run migrations/041_aftercare_trade_steps.sql in Supabase to track steps.")
+    if job.get("cancelled_on"):
+        raise HTTPException(409, "This job was cancelled. Reopen it first.")
+    step = care.clean_step(care.trade_of(job, care.get_prefs(settings, user.id)), body.key)
+    if body.on and body.on > t:
+        raise HTTPException(422, "Pick today or a day before.")
+    steps = {**(job.get("steps") or {})}
+    if body.done:
+        steps[step["key"]] = (body.on or t).isoformat()
+    else:
+        steps.pop(step["key"], None)
+    job = care.update_job(settings, user, job_id, {"steps": steps})
+    care.add_event(settings, user, job_id, "step", {**step, "done": body.done, "on": steps.get(step["key"])})
+    return _job_view(settings, user, job, t)
 
 
 @app.post("/v1/payday/jobs/{job_id}/review-asked")
@@ -2099,6 +2131,8 @@ def jobs_update(job_id: int, body: JobEdit, today: date | None = None, user: Use
                 settings: Settings = Depends(get_settings)) -> dict:
     before = care.get_job(settings, user, job_id)
     fields = care.clean_job(body.model_dump(mode="json", exclude_unset=True), partial=True)
+    if "trade" in fields and "steps" not in before:
+        raise HTTPException(503, "Run migrations/041_aftercare_trade_steps.sql in Supabase to pick a trade per job.")
     job = care.update_job(settings, user, job_id, fields) if fields else before
     if "install_on" in fields and fields["install_on"] != before.get("install_on"):
         care.add_event(settings, user, job_id, "scheduled", {"on": fields["install_on"], "was": before.get("install_on")})
@@ -2196,7 +2230,8 @@ def job_public(code: str, request: Request, settings: Settings = Depends(get_set
     limits.limit(f"job-view:{_client_ip(request)}", 240, 3600, "Too many requests. Try again later.")
     job = care.by_code(settings, code)
     care.mark_seen(settings, code)
-    return care.public_view(job, closer_mod.get_profile(settings, job["owner_user_id"]))
+    prefs = care.get_prefs(settings, job["owner_user_id"]) if "steps" in job and not job.get("trade") else {}
+    return care.public_view(job, closer_mod.get_profile(settings, job["owner_user_id"]), prefs)
 
 
 @app.post("/v1/public/job/{code}/message")

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, day, dayOf, money, today, type Job, type JobEvent, type JobReferral, type JobReview, type JobSettings } from "@/lib/api";
+import { api, day, dayOf, money, today, type Job, type JobEvent, type JobReferral, type JobReview, type JobSettings, type Trade } from "@/lib/api";
 
 const EVENT_LABEL: Record<string, string> = {
   created: "Job started", scheduled: "Install date set", installed: "Installed", hold: "Put on hold", resume: "Back on",
@@ -12,6 +12,7 @@ const EVENT_LABEL: Record<string, string> = {
 
 function eventText(e: JobEvent): string {
   const d = e.detail ?? {};
+  if (e.kind === "step") return String(d.done) === "false" ? `${d.label}: undone` : `${d.label}${d.on ? `: ${day(d.on)}` : ""}`;
   const extra = d.text || d.note || d.reason || (d.on ? day(d.on) : "") || (d.from === "closer" ? "from a signed quote in Closer" : "");
   return `${EVENT_LABEL[e.kind] ?? e.kind}${extra ? `: ${extra}` : ""}`;
 }
@@ -49,8 +50,8 @@ function ReferralSend({ job, referral }: { job: Job; referral: JobReferral }) {
 }
 
 /** One job, opened from the board: schedule it, mark it installed, check in, send the status link, hold or cancel. */
-export default function JobDetail({ id, reasons, onClose, onChanged }: {
-  id: number; reasons: string[]; onClose: () => void; onChanged: () => void;
+export default function JobDetail({ id, reasons, trades, onClose, onChanged }: {
+  id: number; reasons: string[]; trades: Trade[]; onClose: () => void; onChanged: () => void;
 }) {
   const [job, setJob] = useState<(Job & { events: JobEvent[]; referral: JobReferral | null; review: JobReview | null }) | null>(null);
   const [reward, setReward] = useState("");
@@ -60,7 +61,7 @@ export default function JobDetail({ id, reasons, onClose, onChanged }: {
   const [contactNote, setContactNote] = useState("");
   const [reason, setReason] = useState("");
   const [edit, setEdit] = useState(false);
-  const [fields, setFields] = useState({ customer_name: "", customer_phone: "", customer_email: "", address: "", product: "", note: "" });
+  const [fields, setFields] = useState<Record<string, string>>({ customer_name: "", customer_phone: "", customer_email: "", address: "", product: "", note: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
@@ -71,7 +72,7 @@ export default function JobDetail({ id, reasons, onClose, onChanged }: {
       setJob(j);
       setInstallOn(j.install_on ?? "");
       setFields({ customer_name: j.customer_name, customer_phone: j.customer_phone ?? "", customer_email: j.customer_email ?? "",
-        address: j.address ?? "", product: j.product, note: j.note });
+        address: j.address ?? "", product: j.product, note: j.note, ...(j.step_list ? { trade: j.trade ?? "" } : {}) });
     } catch (err) {
       setError((err as Error).message);
     }
@@ -134,6 +135,29 @@ export default function JobDetail({ id, reasons, onClose, onChanged }: {
               </p>
               {job.risks.map((r) => <div key={r.code} className="notice error" style={{ marginBottom: 0 }}>{r.text}</div>)}
             </div>
+
+            {!job.cancelled_on && job.step_list && job.step_list.length > 1 && (
+              <div className="panel">
+                <h3 style={{ margin: "0 0 4px" }}>Steps</h3>
+                <p className="muted" style={{ margin: "0 0 8px", fontSize: "0.85rem" }}>
+                  {trades.find((t) => t.key === job.trade_used)?.label ?? "Steps"}. The customer&apos;s status page shows these too.
+                </p>
+                <ol className="job-steps">
+                  {job.step_list.map((st) => (
+                    <li key={st.key} className={st.done ? "done" : ""}>
+                      <span>{st.done ? "✓" : "○"} {st.label}{st.done_on ? ` · ${day(st.done_on)}` : st.done ? " · done" : ""}</span>
+                      {st.key === "install" ? (
+                        !st.done && <span className="muted" style={{ fontSize: "0.8rem" }}>Mark installed below</span>
+                      ) : st.done_on ? (
+                        <button className="small ghost" disabled={busy} onClick={() => act("/step", { key: st.key, done: false })}>Undo</button>
+                      ) : !st.done && (
+                        <button className="small" disabled={busy} onClick={() => act("/step", { key: st.key })}>Done today</button>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
 
             {!closed && !job.installed_on && (
               <div className="panel">
@@ -272,6 +296,14 @@ export default function JobDetail({ id, reasons, onClose, onChanged }: {
                   <label>Email<input type="email" value={fields.customer_email} onChange={(e) => setFields({ ...fields, customer_email: e.target.value })} /></label>
                   <label>Address<input value={fields.address} onChange={(e) => setFields({ ...fields, address: e.target.value })} /></label>
                   <label>Product<input value={fields.product} onChange={(e) => setFields({ ...fields, product: e.target.value })} /></label>
+                  {"trade" in fields && trades.length > 0 && (
+                    <label>Steps to follow
+                      <select value={fields.trade} onChange={(e) => setFields({ ...fields, trade: e.target.value })}>
+                        <option value="">My default ({trades.find((t) => t.key === job.trade_used && !job.trade)?.label ?? "from Job settings"})</option>
+                        {trades.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+                      </select>
+                    </label>
+                  )}
                   <label>Note<textarea rows={3} value={fields.note} onChange={(e) => setFields({ ...fields, note: e.target.value })} /></label>
                   <div className="row"><button className="small" disabled={busy}>Save</button><button type="button" className="small ghost" onClick={() => setEdit(false)}>Cancel</button></div>
                 </form>

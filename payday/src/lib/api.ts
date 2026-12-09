@@ -196,14 +196,18 @@ export type Job = {
   commission: number | null; sale_status: Status | null; status_url: string;
   referral_ready: boolean; referrer_id?: number | null; referral_asked_at?: string | null;
   review_ready: boolean; review_asked_at?: string | null;
+  trade?: string | null; trade_used: string; step_list: JobStep[] | null; next_step: string | null;
 };
+export type JobStep = { key: string; label: string; customer_label: string; done_on: string | null; done: boolean; after_install: boolean };
+export type Trade = { key: string; label: string; steps: string[] };
 export type JobReview = { url: string | null; message: string | null; asked_at: string | null };
 export type JobReferral = { link: string; message: string; reward: string | null; active: boolean; friends: number; asked_at: string | null };
 export type JobEvent = { id: number; kind: string; detail: Record<string, string>; at: string };
-export type JobSettings = { cancel_business_days: number; unscheduled_days: number; hold_days: number; email_alerts: boolean; review_url?: string };
+export type JobSettings = { cancel_business_days: number; unscheduled_days: number; hold_days: number; email_alerts: boolean; review_url?: string; trade?: string };
 export type JobBoard = {
   jobs: Job[]; counts: Record<JobStage, number>; at_risk: { jobs: number; commission: number }; open: number;
   installs_this_week: number; referral_ready: number; review_ready: number; settings: JobSettings; cancel_reasons: string[]; free_open_jobs: number | null;
+  trades?: Trade[];
 };
 export type PublicJob = {
   customer_first_name: string; product: string; signed_on: string; install_on: string | null; installed_on: string | null;

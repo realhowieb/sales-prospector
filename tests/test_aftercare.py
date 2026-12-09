@@ -307,7 +307,7 @@ class ColumnFallbackTests(unittest.TestCase):
         calls = []
         r = a._with_fields(lambda f: calls.append(f) or (missing if "referrer_id" in f else ok))
         self.assertIs(r, ok)
-        self.assertEqual(len(calls), 3)   # 040 columns, then 039, then the original ones
+        self.assertEqual(len(calls), 4)   # 041 columns, then 040, then 039, then the original ones
         a._with_fields(lambda f: calls.append(f) or ok)
         self.assertNotIn("referrer_id", calls[-1])   # remembered, no wasted request
         a._extra.update(tier=0, checked=0.0)
@@ -377,3 +377,102 @@ class ReviewRouteTests(unittest.TestCase):
         with mock.patch.object(a.requests, "post", return_value=missing):
             r = self.client.put("/v1/payday/jobs-settings", json={**PREFS, "review_url": "https://g.page/r/abc/review"})
         self.assertEqual(r.status_code, 503)
+
+
+
+@unittest.skipIf(a is None, "fastapi not installed")
+class TradeStepLogicTests(unittest.TestCase):
+    def test_steps_follow_the_trade(self):
+        solar = job(trade="solar", steps={"survey": "2026-12-08"}, install_on="2026-12-20")
+        row = a.enrich(solar, TODAY, PREFS, None)
+        self.assertEqual([s["key"] for s in row["step_list"]], ["survey", "permit", "install", "inspection", "pto"])
+        self.assertEqual(row["next_step"], "Permit approved")
+        self.assertEqual(row["stage"], "scheduled")                       # the stage still comes from the dates
+        self.assertEqual(a.enrich(job(steps={}), TODAY, {**PREFS, "trade": "security"}, None)["next_step"], "Installed")
+        self.assertEqual(a.enrich(job(steps={}), TODAY, PREFS, None)["trade_used"], "general")
+        self.assertIsNone(a.enrich(job(), TODAY, PREFS, None)["step_list"])   # before migration 041
+        # installing counts the steps before it as done
+        done = a.job_steps(job(trade="solar", steps={}, installed_on="2026-12-08"), "solar")
+        self.assertEqual([s["done"] for s in done], [True, True, True, False, False])
+
+    def test_overdue_step_after_install_is_a_risk(self):
+        sec = job(trade="security", steps={}, installed_on="2026-11-30", signed_on="2026-11-20")
+        sale = {"clawback_days": 90, "sold_on": "2026-11-20", "status": "pending", "commission": 500}
+        codes = [r["code"] for r in a.risks(sec, TODAY, PREFS, sale)]
+        self.assertEqual(codes, ["step_overdue:activated"])
+        self.assertIn("ago and Activated isn't checked off yet", a.risks(sec, TODAY, PREFS, sale)[0]["text"])
+        self.assertEqual(a.risks({**sec, "steps": {"activated": "2026-12-01"}}, TODAY, PREFS, sale), [])
+        self.assertEqual(a.risks({**sec, "installed_on": "2026-12-05"}, TODAY, PREFS, sale), [])   # under 7 days
+
+    def test_clean_step_and_trade(self):
+        self.assertEqual(a.clean_step("solar", "permit"), {"key": "permit", "label": "Permit approved"})
+        for bad in ("install", "activated"):
+            with self.assertRaises(HTTPException):
+                a.clean_step("solar", bad)
+        self.assertEqual(a.clean_settings({"trade": "solar"})["trade"], "solar")
+        self.assertEqual(a.clean_settings({})["trade"], "general")
+        with self.assertRaises(HTTPException):
+            a.clean_settings({"trade": "plumbing"})
+        self.assertIsNone(a.clean_job({"trade": ""}, partial=True)["trade"])
+
+    def test_customer_sees_trade_steps(self):
+        v = a.public_view(job(steps={"survey": "2026-12-08"}), {}, {"trade": "solar"})
+        self.assertEqual([(s["label"], s["done"]) for s in v["steps"]],
+                         [("Signed", True), ("Site survey done", True), ("Permit approved", False), ("Install scheduled", False),
+                          ("Panels installed", False), ("Inspection passed", False), ("System turned on", False)])
+        self.assertEqual([s["label"] for s in a.public_view(job(), {})["steps"]], ["Signed", "Install scheduled", "Installed"])
+
+
+@unittest.skipIf(a is None or main is None, "fastapi not installed")
+class TradeStepRouteTests(unittest.TestCase):
+    def setUp(self):
+        limits.reset()
+        self.user = User(id="u-1", email="rep@example.com", pro=True)
+        main.app.dependency_overrides[current_user] = lambda: self.user
+        main.app.dependency_overrides[get_settings] = lambda: SETTINGS
+        self.client = TestClient(main.app)
+
+    def tearDown(self):
+        main.app.dependency_overrides.clear()
+
+    def test_ticks_and_unticks_a_step(self):
+        sec = job(trade="security", steps={}, installed_on="2026-12-01", payday_sale_id=None)
+        with mock.patch.object(a, "get_job", return_value=sec), mock.patch.object(a, "get_prefs", return_value=PREFS), \
+                mock.patch.object(a, "update_job", side_effect=lambda s, u, i, f: {**sec, **f}) as upd, \
+                mock.patch.object(a, "add_event") as ev, mock.patch.object(payday, "list_sales", return_value=[]):
+            r = self.client.post("/v1/payday/jobs/1/step?today=2026-12-08", json={"key": "activated"})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(upd.call_args.args[3], {"steps": {"activated": "2026-12-08"}})
+            self.assertIsNone(r.json()["next_step"])
+            self.assertEqual(ev.call_args.args[3], "step")
+            r = self.client.post("/v1/payday/jobs/1/step?today=2026-12-08", json={"key": "install"})
+            self.assertEqual(r.status_code, 422)
+            r = self.client.post("/v1/payday/jobs/1/step?today=2026-12-08", json={"key": "activated", "on": "2026-12-09"})
+            self.assertEqual(r.status_code, 422)   # not in the future
+        with mock.patch.object(a, "get_job", return_value={**sec, "steps": {"activated": "2026-12-02"}}), \
+                mock.patch.object(a, "get_prefs", return_value=PREFS), \
+                mock.patch.object(a, "update_job", side_effect=lambda s, u, i, f: {**sec, **f}) as upd, \
+                mock.patch.object(a, "add_event"), mock.patch.object(payday, "list_sales", return_value=[]):
+            self.client.post("/v1/payday/jobs/1/step", json={"key": "activated", "done": False})
+            self.assertEqual(upd.call_args.args[3], {"steps": {}})
+
+    def test_needs_migration(self):
+        with mock.patch.object(a, "get_job", return_value=job(installed_on="2026-12-01")):
+            self.assertEqual(self.client.post("/v1/payday/jobs/1/step", json={"key": "activated"}).status_code, 503)
+            self.assertEqual(self.client.put("/v1/payday/jobs/1", json={"trade": "solar"}).status_code, 503)
+        missing = mock.Mock(status_code=400, text="column aftercare_settings.trade does not exist")
+        with mock.patch.object(a.requests, "post", return_value=missing):
+            r = self.client.put("/v1/payday/jobs-settings", json={**PREFS, "trade": "solar"})
+        self.assertEqual(r.status_code, 503)
+        self.assertIn("041", r.json()["detail"])
+
+    def test_settings_save_falls_back_with_default_trade(self):
+        missing = mock.Mock(status_code=400, text="column aftercare_settings.trade does not exist")
+        ok = mock.Mock(status_code=201, text="[]")
+        posts = []
+        with mock.patch.object(a.requests, "post", side_effect=lambda *x, **kw: posts.append(kw["json"][0]) or (missing if "trade" in kw["json"][0] else ok)), \
+                mock.patch.object(a, "get_prefs", return_value=PREFS):
+            r = self.client.put("/v1/payday/jobs-settings", json={**PREFS, "review_url": "https://g.page/r/x/review"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(posts[-1]["review_url"], "https://g.page/r/x/review")
+        self.assertNotIn("trade", posts[-1])

@@ -17,6 +17,7 @@ function JobCard({ job, onOpen }: { job: Job; onOpen: () => void }) {
       <b>{job.customer_name}</b>
       <span className="meta">{[job.product, job.commission != null ? money(job.commission) : ""].filter(Boolean).join(" · ")}</span>
       <div className="meta">{when}</div>
+      {job.next_step && (job.step_list?.length ?? 0) > 1 && job.stage !== "cancelled" && <div className="meta">Next: {job.next_step}</div>}
       {job.risks[0] && <div className="risk">{job.risks[0].text}</div>}
     </button>
   );
@@ -199,6 +200,13 @@ export default function Jobs() {
                 </label>
                 <label className="check-label"><input type="checkbox" checked={prefs.email_alerts} onChange={(e) => setPrefs({ ...prefs, email_alerts: e.target.checked })} />
                   Morning email when a job needs me</label>
+                {"trade" in prefs && board?.trades && (
+                  <label className="wide">My trade (the steps each job follows)
+                    <select value={prefs.trade} onChange={(e) => setPrefs({ ...prefs, trade: e.target.value })}>
+                      {board.trades.map((t) => <option key={t.key} value={t.key}>{t.label}: {t.steps.join(" → ")}</option>)}
+                    </select>
+                  </label>
+                )}
                 {"review_url" in prefs && (
                   <label className="wide">Review link (where customers leave you a review)
                     <input type="url" placeholder="https://g.page/r/…/review" value={prefs.review_url ?? ""} maxLength={500}
@@ -217,7 +225,7 @@ export default function Jobs() {
       )}
 
       {open !== null && board && (
-        <JobDetail id={open} reasons={board.cancel_reasons} onClose={() => { setOpen(null); history.replaceState(null, "", location.pathname); }} onChanged={load} />
+        <JobDetail id={open} reasons={board.cancel_reasons} trades={board.trades ?? []} onClose={() => { setOpen(null); history.replaceState(null, "", location.pathname); }} onChanged={load} />
       )}
     </div>
   );

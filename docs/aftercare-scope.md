@@ -141,7 +141,11 @@ RLS on, with all writes server-side through the service key. That's the same mod
 - **Review ask at "Safe"** (built, migration 040): the rep's review link is set once (Job settings or the drawer);
   each Safe job gets a message ready to send, and sending marks it asked. One morning-email line per job covers both
   asks; review asks are emailed only once a link is set.
-- **Trade stage templates** (solar: survey → permit → install → PTO; security: install → activation) and custom stages.
+- **Trade steps** (built, migration 041): eight trades in `api/aftercare.TRADES` (general, security, solar, roofing,
+  HVAC, windows, pest, internet). Steps sit around the install rather than replacing the stages: the stage still comes
+  from the dates, the install step is `installed_on`, and the rest are days in `aftercare_jobs.steps`. A step after the
+  install open 7 days flags the job. Security's "Activated" is a step after "Installed" (answers open question 3).
+  Rep-defined custom steps are not built.
 - **Crew manager view**: team jobs at risk, cancel rate by rep, average days from signing to install.
 - **Cancel reasons report**: why deals die, by month and product.
 
