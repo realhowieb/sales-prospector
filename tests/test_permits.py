@@ -45,6 +45,29 @@ class PermitTests(unittest.TestCase):
         self.assertEqual(by_id["26BLD-00006"]["Business"], "Sweetgreen")
         self.assertTrue(by_id["26BLD-00006"]["Chain"])
 
+    def test_reads_the_december_2026_export_format(self):
+        # Palo Alto switched to 2-digit years and "$1.500.000,00" money in Dec 2026; every row was skipped.
+        new = (PERMIT_CSV.replace("11/06/2026", "11/6/26").replace("11/12/2026", "11/12/26")
+               .replace('"$1,500,000.00"', '"$1.500.000,00"').replace('"$26,000,000.00"', '"$26.000.000,00"'))
+        old = {r["Permit #"]: r for r in self.rows()}
+        got = {r["Permit #"]: r for r in permits.parse_palo_alto(new, today=date(2026, 11, 27))}
+        self.assertEqual(set(got), set(old))
+        self.assertEqual(got["26BLD-00001"]["Opened"], old["26BLD-00001"]["Opened"])
+        self.assertEqual(got["26BLD-00003"]["Value"], 26_000_000)
+
+    def test_money_and_dates_in_either_format(self):
+        for raw, want in [("$12.434,00", 12434), ("$12,434.00", 12434), ("$1,00", 1), ("$1,000", 1000), ("$0,00", 0), ("", 0)]:
+            self.assertEqual(permits.money(raw), want, raw)
+        self.assertEqual(permits.us_date("12/7/26"), date(2026, 12, 7))
+        self.assertEqual(permits.us_date("12/07/2026 10:15"), date(2026, 12, 7))
+        self.assertIsNone(permits.us_date("2026-12-07"))
+
+    def test_says_so_when_dates_stop_reading(self):
+        head, row = PERMIT_CSV.split("\n", 2)[:2]
+        bad = head + "\n" + "\n".join(row.replace("11/06/2026", "2026.11.06", 1) for _ in range(220)) + "\n"
+        with self.assertLogs("permits", "ERROR"):
+            self.assertEqual(permits.parse_palo_alto(bad, today=date(2026, 11, 27)), [])
+
     def test_skips_residential_minor_and_old(self):
         ids = {r["Permit #"] for r in self.rows()}
         self.assertNotIn("26BLD-00004", ids)  # residential remodel
