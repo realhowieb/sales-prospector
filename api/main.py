@@ -51,7 +51,8 @@ PUT/DELETE /v1/crew/members/{user_id} · GET /v1/crew/leaderboard?period=today|w
 GET/POST /v1/crew/contests · DELETE /v1/crew/contests/{id}
 POST /v1/crew/billing/checkout · POST /v1/crew/billing/portal   HS Finest Sales Team plan (managers)
 POST /internal/digest/run            daily scheduler (X-Digest-Secret header): lead emails, Payday late-payment emails,
-                                     Spots alerts, Booked reminders
+                                     Spots alerts, Booked reminders, and the lead-source health check
+GET  /internal/health/sources        the lead-source health check now (X-Digest-Secret header; ?alert=1 also sends it)
 OpenAPI docs at /docs.
 """
 from __future__ import annotations
@@ -90,6 +91,7 @@ from api import booked as booked_mod
 from api import cards as cards_mod
 from api import notes as notes_mod
 from api import sales_demo
+from api import health
 from api import route_plan
 from api import phones as phones_mod
 from api import closer as closer_mod
@@ -1666,7 +1668,55 @@ def digest_run(x_digest_secret: str = Header(default=""), dry_run: bool = False,
         report["spots"] = spots_mod.run_alerts(settings, SPOT_LOADERS, local_today(None), dry_run=dry_run)
     except Exception as exc:  # noqa: BLE001
         report["spots"] = {"failed": 1, "errors": [getattr(exc, "detail", type(exc).__name__)]}
+    try:
+        report["sources"] = _source_health(settings, dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001
+        report["sources"] = {"failed": 1, "errors": [getattr(exc, "detail", type(exc).__name__)]}
     return report
+
+
+# --------------------------------------------------------------------------- #
+# Lead-source health: does each source still give leads? (daily, with the scheduler)
+# --------------------------------------------------------------------------- #
+HEALTH_BOX = trigger_leads.CITY_BBOXES["Palo Alto"]
+
+
+def source_checks() -> list[health.Check]:
+    """Each source, asked the way the app asks it, with the least it should give on a normal day."""
+    since = date.today() - timedelta(days=60)
+    return [
+        health.Check("Palo Alto permits", lambda: len(permits.parse_palo_alto(palo_alto_csv(), days=90)), 10,
+                     "data.paloalto.gov dashboard 7712: the newest slice and its date/money formats (permits.py)"),
+        health.Check("San Jose permits", lambda: len(permits.parse_san_jose(san_jose_csv(), days=90)), 5,
+                     "data.sanjoseca.gov building permit CSVs (permits.SAN_JOSE_CSVS)"),
+        health.Check("San Francisco permits", lambda: len(permits.parse_san_francisco(san_francisco_rows(90), days=90)), 5,
+                     "DataSF building permits API (permits.download_san_francisco)"),
+        health.Check("Liquor licenses", lambda: len(trigger_leads.parse_abc(
+            abc_csv(), ["San Jose", "San Francisco", "Oakland", "Palo Alto"], issued_days=60)), 5,
+                     "California ABC daily license file (trigger_leads.download_abc_csv)"),
+        health.Check("Local news", lambda: len(news(("San Jose", "San Francisco", "Palo Alto"), 30)), 1,
+                     "Google News RSS (trigger_leads.fetch_news)"),
+        health.Check("Map (Discover)", lambda: len(discover_fetch(discover_core.build_query(HEALTH_BOX, ["Restaurant & Café"], 300))), 50,
+                     "Overpass map servers (discover_core.fetch_overpass)"),
+        health.Check("New on the map", lambda: len(trigger_leads.parse_new_on_map(
+            overpass(trigger_leads.osm_new_query(HEALTH_BOX, since), trigger_leads.NEW_ON_MAP_MIRRORS), hide_chains=False)), 1,
+                     "Overpass map servers, new listings (trigger_leads.osm_new_query)"),
+    ]
+
+
+def _source_health(settings: Settings, dry_run: bool = False, checks: list[health.Check] | None = None) -> dict:
+    to = settings.health_alert_email
+    send = (lambda subject, text, body: digest.send_email(settings, to, subject, text, body)) if to else None
+    return health.report(health.run(checks or source_checks()), send, dry_run=dry_run)
+
+
+@app.get("/internal/health/sources")
+def source_health(x_digest_secret: str = Header(default=""), alert: bool = False,
+                  settings: Settings = Depends(get_settings)) -> dict:
+    """Check every lead source now. Sends the alert email only with ?alert=1."""
+    if not settings.digest_secret or not hmac.compare_digest(x_digest_secret, settings.digest_secret):
+        raise HTTPException(403, "Forbidden.")
+    return _source_health(settings, dry_run=not alert)
 
 
 # --------------------------------------------------------------------------- #
