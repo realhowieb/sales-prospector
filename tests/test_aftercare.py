@@ -167,6 +167,10 @@ except ImportError:
 @unittest.skipIf(a is None or main is None, "fastapi not installed")
 class JobRouteTests(unittest.TestCase):
     def setUp(self):
+        # The tests send ?today=2026-12-08; the server trusts that only within a day of its own clock, so pin it.
+        pin = mock.patch.object(main, "local_today", side_effect=lambda t: t or date(2026, 12, 8))
+        pin.start()
+        self.addCleanup(pin.stop)
         limits.reset()
         self.user = User(id="u-1", email="rep@example.com", pro=True)
         main.app.dependency_overrides[current_user] = lambda: self.user
@@ -256,6 +260,10 @@ class ReferralLogicTests(unittest.TestCase):
 @unittest.skipIf(a is None or main is None, "fastapi not installed")
 class ReferralRouteTests(unittest.TestCase):
     def setUp(self):
+        # The tests send ?today=2026-12-08; the server trusts that only within a day of its own clock, so pin it.
+        pin = mock.patch.object(main, "local_today", side_effect=lambda t: t or date(2026, 12, 8))
+        pin.start()
+        self.addCleanup(pin.stop)
         limits.reset()
         self.user = User(id="u-1", email="rep@example.com", pro=False)
         main.app.dependency_overrides[current_user] = lambda: self.user
@@ -343,6 +351,10 @@ class ReviewLogicTests(unittest.TestCase):
 @unittest.skipIf(a is None or main is None, "fastapi not installed")
 class ReviewRouteTests(unittest.TestCase):
     def setUp(self):
+        # The tests send ?today=2026-12-08; the server trusts that only within a day of its own clock, so pin it.
+        pin = mock.patch.object(main, "local_today", side_effect=lambda t: t or date(2026, 12, 8))
+        pin.start()
+        self.addCleanup(pin.stop)
         limits.reset()
         self.user = User(id="u-1", email="rep@example.com", pro=True)
         main.app.dependency_overrides[current_user] = lambda: self.user
@@ -426,6 +438,10 @@ class TradeStepLogicTests(unittest.TestCase):
 @unittest.skipIf(a is None or main is None, "fastapi not installed")
 class TradeStepRouteTests(unittest.TestCase):
     def setUp(self):
+        # The tests send ?today=2026-12-08; the server trusts that only within a day of its own clock, so pin it.
+        pin = mock.patch.object(main, "local_today", side_effect=lambda t: t or date(2026, 12, 8))
+        pin.start()
+        self.addCleanup(pin.stop)
         limits.reset()
         self.user = User(id="u-1", email="rep@example.com", pro=True)
         main.app.dependency_overrides[current_user] = lambda: self.user

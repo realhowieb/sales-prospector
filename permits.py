@@ -26,7 +26,7 @@ from trigger_leads import CHAINS
 
 PALO_ALTO_DASHBOARD = "https://data.paloalto.gov/dashboards/7712/development-center-permits/"
 PALO_ALTO_CSV = "https://data.paloalto.gov/rest/datastreams/{}/data.csv"
-PALO_ALTO_FALLBACK_ID = "298792"  # "Mar 2025-Nov 2026" slice
+PALO_ALTO_FALLBACK_ID = "298944"  # "Mar 2025-Dec 2026" slice (the city replaces it as the range grows)
 
 # Cities we have permit data for (the rest of the territory is skipped and reported back).
 COVERED_CITIES = ("Palo Alto", "San Jose", "San Francisco")
@@ -87,10 +87,27 @@ def download_palo_alto(session, user_agent: str, timeout: int = 120) -> str:
 
 
 def money(value: str) -> float:
+    """"$12,434.00" and "$12.434,00" (Palo Alto's export since Dec 2026) are both 12434.0."""
+    v = re.sub(r"[^\d.,]", "", value or "")
+    if re.search(r",\d{1,2}$", v):  # decimal comma: dots (if any) group thousands
+        v = v.replace(".", "").replace(",", ".")
+    else:
+        v = v.replace(",", "")
     try:
-        return float(re.sub(r"[^\d.]", "", value or "") or 0)
+        return float(v or 0)
     except ValueError:
         return 0.0
+
+
+def us_date(value: str) -> date | None:
+    """"12/07/2026" or "12/7/26" (Palo Alto's export since Dec 2026), optionally with a time after it."""
+    v = (value or "").strip().split(" ")[0]
+    for fmt in ("%m/%d/%Y", "%m/%d/%y"):
+        try:
+            return datetime.strptime(v, fmt).date()
+        except ValueError:
+            pass
+    return None
 
 
 def tenant_of(description: str) -> str:
@@ -191,14 +208,19 @@ def _finish(records, today: date) -> list[dict]:
 # Palo Alto — data.paloalto.gov CSV
 # --------------------------------------------------------------------------- #
 def palo_alto_records(csv_text: str, since: date, include_minor: bool):
+    seen = undated = 0
     for rec in csv_rows(csv_text):
+        seen += 1
+        opened = us_date(rec.get("DATE OPENED", ""))
+        if opened is None:
+            undated += 1
+            if seen == 200 and undated > 150:  # the city changed its date format again: say so, don't show "nothing found"
+                logging.getLogger("permits").error("Palo Alto permits: dates unreadable (e.g. %r); check the export format",
+                                                   rec.get("DATE OPENED"))
+            continue
         desc = " ".join((rec.get("DESCRIPTION") or "").split())
         status = (rec.get("RECORD STATUS") or "").strip()
         if not desc or status in CLOSED_OUT:
-            continue
-        try:
-            opened = datetime.strptime(rec.get("DATE OPENED", ""), "%m/%d/%Y").date()
-        except ValueError:
             continue
         if opened < since:
             continue
