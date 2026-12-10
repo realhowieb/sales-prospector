@@ -143,7 +143,7 @@ export async function lookupAddress(address: string): Promise<{ lat: number; lon
 
 /** Best-effort street address from a saved lead's note ("… · 123 Main St, Palo Alto · …"). */
 export function addressFromNote(note: string): string {
-  for (const part of note.split(" · ")) {
+  for (const part of note.split(/\s+[·|]\s+/)) {   // "a · b" from the app, "a | b" from imported lists
     const p = part.trim();
     if (/^\d+[A-Za-z]?\s+\S+/.test(p) && /[A-Za-z]/.test(p) && !/^\d{4}-\d{2}-\d{2}/.test(p) && p.length < 120) return p;
   }

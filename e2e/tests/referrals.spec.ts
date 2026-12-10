@@ -81,7 +81,7 @@ test("My Pipeline: referral and booked leads are tagged and can be filtered by w
   await page.goto(`${FIRSTKNOCK}/pipeline/?source=referral`);
   await expect(page.locator(".card")).toHaveCount(1);                 // opened from the Referrals tab: referral leads only
   await expect(page.locator(".card").first().getByText("🤝 Referral")).toBeVisible();
-  await page.getByLabel("From").selectOption("All");
+  await page.getByRole("combobox", { name: /^From\b/ }).selectOption("All");   // not Category, whose "Referral from …" also says from
   await expect(page.locator(".card")).toHaveCount(3);
   await expect(page.getByText("📅 Booked", { exact: true }).last()).toBeVisible();
   await expect(page.locator(".card").filter({ hasText: "Dan Wu" }).getByRole("link", { name: "✍️ Write a quote" }))

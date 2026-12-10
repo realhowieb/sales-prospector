@@ -32,6 +32,23 @@ function sourceOf(id: string): string {
 }
 
 
+/** Ways to order the pipeline. The first is the default: soonest follow-up first. */
+const SORTS = ["Next follow-up", "Name (A–Z)", "Category", "City", "Least recently contacted", "Most calls"] as const;
+type Sort = (typeof SORTS)[number];
+const SORT_KEY = "fk.pipeline.sort";
+
+/** The lead's city: the last part of its address (or the address in its note) that isn't a state or ZIP. */
+function cityOf(e: PipelineEntry): string {
+  const addr = e.address || addressFromNote(e.note || "");
+  const parts = addr.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return "";
+  for (let i = parts.length - 1; i > 0; i--) {
+    const p = parts[i].replace(/\s*\b\d{5}(-\d{4})?$/, "").trim();
+    if (p && !/^[A-Z]{2}$/.test(p) && !/^(USA|United States)$/i.test(p)) return p;
+  }
+  return "";
+}
+
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
 
 export default function Pipeline() {
@@ -39,6 +56,8 @@ export default function Pipeline() {
   const [stages, setStages] = useState<string[]>(["New lead", "Contacted", "Qualified", "Won", "Passed"]);
   const [filter, setFilter] = useState("All");
   const [source, setSource] = useState("All");
+  const [category, setCategory] = useState("All");
+  const [sort, setSort] = useState<Sort>("Next follow-up");
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const importRef = useRef<HTMLDivElement>(null);
@@ -58,6 +77,8 @@ export default function Pipeline() {
     const src = new URLSearchParams(location.search).get("source");   // e.g. /pipeline/?source=referral from the Referrals tab
     if (src === "referral") setSource("🤝 Referral");
     else if (src === "booked") setSource("📅 Booked");
+    const saved = localStorage.getItem(SORT_KEY) as Sort | null;   // remember the rep's sort between visits
+    if (saved && (SORTS as readonly string[]).includes(saved)) setSort(saved);
     api<Options>("/v1/options").then((o) => setStages(o.stages)).catch(() => {});
     api<{ entries: PipelineEntry[] }>("/v1/pipeline")
       .then((r) => setEntries(r.entries))
@@ -69,6 +90,8 @@ export default function Pipeline() {
   const open = (e: PipelineEntry) => e.stage !== "Won" && e.stage !== "Passed";
   const noAddress = (entries ?? []).filter((e) => !e.address && open(e) && !e.prospect_id.startsWith("news-"));
   const overdue = due.filter((e) => e.next_follow_up! < today);
+  const categories = [...new Set([...(entries ?? []).map((e) => e.category).filter(Boolean), ...(category !== "All" ? [category] : [])])]
+    .sort((a, b) => a.localeCompare(b));
   const sources = [...new Set([...(entries ?? []).map((e) => sourceOf(e.prospect_id)), ...(source !== "All" ? [source] : [])])].sort();
 
   const shown = useMemo(() => {
@@ -76,11 +99,26 @@ export default function Pipeline() {
     return (entries ?? [])
       .filter((e) => filter === "All" || (filter === CALL_LIST ? isDue(e) : e.stage === filter))
       .filter((e) => source === "All" || sourceOf(e.prospect_id) === source)
-      .sort((a, b) =>
-        (a.next_follow_up || "9999").localeCompare(b.next_follow_up || "9999")
-        || (order.get(a.stage) ?? 99) - (order.get(b.stage) ?? 99));
+      .filter((e) => category === "All" || e.category === category)
+      .map((e) => ({ e, city: sort === "City" ? cityOf(e) : "" }))
+      .sort(({ e: a, city: ca }, { e: b, city: cb }) => {
+        const byName = (a.name || a.prospect_id).localeCompare(b.name || b.prospect_id);
+        // Blanks (no category, no city) go last.
+        const blankLast = (x: string, y: string) => (!x ? 1 : 0) - (!y ? 1 : 0) || x.localeCompare(y);
+        const byFollowUp = (a.next_follow_up || "9999").localeCompare(b.next_follow_up || "9999")
+          || (order.get(a.stage) ?? 99) - (order.get(b.stage) ?? 99);
+        switch (sort) {
+          case "Name (A–Z)": return byName;
+          case "Category": return blankLast(a.category || "", b.category || "") || byName;
+          case "City": return blankLast(ca, cb) || byName;
+          case "Least recently contacted": return (a.last_contacted || "").localeCompare(b.last_contacted || "") || byName;   // never contacted: first
+          case "Most calls": return (b.call_attempts ?? 0) - (a.call_attempts ?? 0) || byName;
+          default: return byFollowUp;
+        }
+      })
+      .map(({ e }) => e);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entries, filter, source, stages, today]);
+  }, [entries, filter, source, category, sort, stages, today]);
 
   /**
    * Fill in street addresses that are missing, so every lead can be routed and planned: first the free ways (an
@@ -257,7 +295,7 @@ export default function Pipeline() {
         <h1 style={{ margin: 0 }}>My Pipeline</h1>
         <button onClick={() => setAdding((a) => !a)}>{adding ? "Close" : "＋ Add a lead"}</button>
       </div>
-      <p className="lede">Leads you&apos;ve saved, soonest follow-up first, plus friends your customers referred and callbacks people booked. Saved to your account, so they&apos;re here on any device.</p>
+      <p className="lede">Leads you&apos;ve saved, soonest follow-up first (change it with Sort by), plus friends your customers referred and callbacks people booked. Saved to your account, so they&apos;re here on any device.</p>
       {adding && (
         <AddLead onClose={() => setAdding(false)} onAdded={(e) => {
           setEntries((prev) => [e, ...(prev ?? []).filter((x) => x.prospect_id !== e.prospect_id)]);
@@ -312,6 +350,21 @@ export default function Pipeline() {
                 {stages.map((s) => <option key={s}>{s}</option>)}
               </select>
             </label>
+            {categories.length > 1 && (
+              <label>
+                Category
+                <select value={category} onChange={(e) => setCategory(e.target.value)}>
+                  <option>All</option>
+                  {categories.map((c) => <option key={c}>{c}</option>)}
+                </select>
+              </label>
+            )}
+            <label>
+              Sort by
+              <select value={sort} onChange={(e) => { const v = e.target.value as Sort; setSort(v); localStorage.setItem(SORT_KEY, v); }}>
+                {SORTS.map((s) => <option key={s}>{s}</option>)}
+              </select>
+            </label>
             {sources.length > 1 && (
               <label>
                 From
@@ -352,7 +405,7 @@ export default function Pipeline() {
             </div>
           )}
           {!entries.length && <div className="notice info">No saved leads yet. Tick leads on Trigger Leads or Discover and click “Add to pipeline”, or import a CSV.</div>}
-          {entries.length > 0 && !shown.length && <div className="notice info">Nothing here. {filter === CALL_LIST ? "No follow-ups are due." : ""} {(filter !== "All" || source !== "All") && <button className="small ghost" onClick={() => { setFilter("All"); setSource("All"); }}>Show all</button>}</div>}
+          {entries.length > 0 && !shown.length && <div className="notice info">Nothing here. {filter === CALL_LIST ? "No follow-ups are due." : ""} {(filter !== "All" || source !== "All" || category !== "All") && <button className="small ghost" onClick={() => { setFilter("All"); setSource("All"); setCategory("All"); }}>Show all</button>}</div>}
           <div className="pipeline-grid">
             {shown.map((e) => {
               const late = Boolean(e.next_follow_up && e.next_follow_up < today);
