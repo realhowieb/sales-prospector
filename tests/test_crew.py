@@ -78,6 +78,10 @@ class ScoringTests(unittest.TestCase):
 @unittest.skipIf(crew is None, "fastapi not installed")
 class CrewRouteTests(unittest.TestCase):
     def setUp(self):
+        # The tests send ?today=2026-12-08; the server trusts that only within a day of its own clock, so pin it.
+        pin = mock.patch.object(main, "local_today", side_effect=lambda t: t or date(2026, 12, 8))
+        pin.start()
+        self.addCleanup(pin.stop)
         cache.clear()
         main.app.dependency_overrides[get_settings] = lambda: SETTINGS
         self.client = TestClient(main.app)
