@@ -26,6 +26,7 @@ class Settings:
     stripe_price_yearly: str = ""
     stripe_price_team_monthly: str = ""  # HS Finest Sales Team, per rep seat
     stripe_price_team_yearly: str = ""
+    health_alert_email: str = ""  # where the daily lead-source check sends problems (optional; Sentry gets them anyway)
 
 
 def load_settings() -> Settings:
@@ -48,4 +49,5 @@ def load_settings() -> Settings:
         stripe_price_yearly=os.environ.get("STRIPE_PRICE_YEARLY", ""),
         stripe_price_team_monthly=os.environ.get("STRIPE_PRICE_TEAM_MONTHLY", ""),
         stripe_price_team_yearly=os.environ.get("STRIPE_PRICE_TEAM_YEARLY", ""),
+        health_alert_email=os.environ.get("HEALTH_ALERT_EMAIL", "").strip(),
     )
