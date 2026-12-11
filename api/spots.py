@@ -192,8 +192,15 @@ def read_sign(image: bytes, media_type: str) -> dict | None:
         return None
     if not data.get("is_sign"):
         return None
-    return {k: (data.get(k) or "").strip()[:120] for k in ("broker_name", "broker_company", "broker_phone", "broker_email", "address", "note")} | {
-        "kind": data.get("kind") if data.get("kind") in KINDS else None}
+    return sign_fields(data)
+
+
+def sign_fields(data: dict) -> dict:
+    """The sign reader's answer, trimmed to what a spot stores: address and note up to 300 characters (as on save),
+    the leasing contact's fields up to 120. A longer limit on the note keeps tenant names and contact hints whole."""
+    out = {k: (data.get(k) or "").strip()[:300 if k in ("address", "note") else 120]
+           for k in ("broker_name", "broker_company", "broker_phone", "broker_email", "address", "note")}
+    return out | {"kind": data.get("kind") if data.get("kind") in KINDS else None}
 
 
 # --------------------------------------------------------------------------- #

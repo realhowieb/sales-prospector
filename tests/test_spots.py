@@ -113,6 +113,17 @@ class SpotRouteTests(unittest.TestCase):
         self.assertEqual(r.json()["broker_phone"], "650-555-0100")
         self.assertEqual(rs.call_args.args[0], b"\xff\xd8fakejpeg")   # the data: prefix is stripped
 
+    def test_sign_fields_keep_long_notes(self):
+        note = ("Coming soon: Auntea Jenny, first store in Palo Alto; globally 9,000+ stores. "
+                "Contact email listed under contact us: franchise@example.com, call for hours. ") * 2
+        out = sp.sign_fields({"is_sign": True, "kind": "coming_soon", "note": note, "broker_name": "x" * 200, "address": "a" * 400})
+        self.assertGreater(len(note.strip()), 120)
+        self.assertEqual(out["note"], note.strip()[:300])          # was cut at 120 characters
+        self.assertEqual(len(out["address"]), 300)
+        self.assertEqual(len(out["broker_name"]), 120)
+        self.assertEqual(out["kind"], "coming_soon")
+        self.assertIsNone(sp.sign_fields({"kind": "billboard"})["kind"])
+
     def test_check_route(self):
         with mock.patch.object(sp, "list_spots", return_value=[dict(SPOT)]), \
                 mock.patch.dict(main.SPOT_LOADERS, {k: (lambda rows: (lambda c: rows))(v) for k, v in ROWS.items()}), \
