@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { addToPipeline, api, type PipelineEntry } from "@/lib/api";
+import { businessHref, rememberBusiness } from "@/lib/business";
 import { addressAt, shrinkPhoto, whereAmIExactly } from "@/lib/field";
 
 type Kind = "for_lease" | "vacant" | "coming_soon" | "construction";
@@ -177,17 +179,29 @@ export default function Spots() {
     }
   }
 
-  async function toPipeline(s: Spot) {
-    const id = `spot-${s.id}`;
+  /** A spot as a lead: the same name, address and note whether it goes to the pipeline or opens as a profile. */
+  function spotLead(s: Spot) {
     const tenant = s.matches.find((m) => m.title)?.title;
     const broker = [s.broker_name, s.broker_company, s.broker_phone].filter(Boolean).join(", ");
+    return {
+      name: tenant ? `${tenant} (${s.address})` : `${KINDS.find((k) => k.id === s.kind)?.label}: ${s.address || "spot"}`,
+      category: "Spot", address: [s.address, s.city].filter(Boolean).join(", "), phone: s.broker_phone || "",
+      lat: s.lat, lon: s.lon,
+      note: [s.note, broker && `Leasing: ${broker}`, ...s.matches.map((m) => `${m.source}: ${m.title}`)].filter(Boolean).join(" · "),
+    };
+  }
+
+  /** Open the spot's profile (the spot, plus permits, licenses, news and map listings at its address). */
+  function openProfile(s: Spot) {
+    const lead = spotLead(s);
+    rememberBusiness({ id: `spot-${s.id}`, name: lead.name, category: lead.category, phone: lead.phone || undefined,
+      address: s.address || undefined, city: s.city || undefined, lat: s.lat, lon: s.lon, insight: lead.note });
+  }
+
+  async function toPipeline(s: Spot) {
+    const id = `spot-${s.id}`;
     try {
-      await addToPipeline(id, {
-        name: tenant ? `${tenant} (${s.address})` : `${KINDS.find((k) => k.id === s.kind)?.label}: ${s.address || "spot"}`,
-        category: "Spot", address: [s.address, s.city].filter(Boolean).join(", "), phone: s.broker_phone || "",
-        lat: s.lat, lon: s.lon,
-        note: [s.note, broker && `Leasing: ${broker}`, ...s.matches.map((m) => `${m.source}: ${m.title}`)].filter(Boolean).join(" · "),
-      });
+      await addToPipeline(id, spotLead(s));
       setInPipeline((prev) => new Set([...prev, id]));
     } catch (e) {
       setMsg({ kind: "error", text: (e as Error).message });
@@ -318,6 +332,8 @@ export default function Spots() {
                   {s.status !== "closed" ? <button className="small ghost" onClick={() => setStatus(s, "closed")}>Close</button>
                     : <button className="small ghost" onClick={() => setStatus(s, "watching")}>Watch again</button>}
                   <button className="small ghost" onClick={() => setEdit({ id: s.id, address: s.address ?? "", city: s.city ?? "", note: s.note ?? "" })}>Edit</button>
+                  <Link className="small" href={businessHref(`spot-${s.id}`)} onClick={() => openProfile(s)}
+                    title="Everything FirstKnock knows about this address">Profile</Link>
                   {place && <a className="small" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`} target="_blank" rel="noopener noreferrer">Map</a>}
                   <span className="spacer" />
                   <button className="small ghost" onClick={() => remove(s)} aria-label={`Delete spot ${s.address ?? ""}`}>✕</button>
