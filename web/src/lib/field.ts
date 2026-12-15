@@ -116,9 +116,20 @@ function geoCache(): Record<string, [number, number] | null> {
 
 let lastLookup = 0;
 
+/** The address as the map lookup wants it: suite, unit and apartment numbers ("Ste 120", "# 201", "Apt B") dropped,
+ *  since OpenStreetMap only knows the building and finds nothing when they're left in. */
+export function geocodeQuery(address: string): string {
+  return address
+    .replace(/(?<=[A-Za-z].*)\s*,?\s*(?:#|(?:ste|suite|unit|apt|apartment|rm|room|bldg|building|fl|floor)\b\.?)\s*#?\s*[\w-]+(?=\s*,|\s*$|\s+\d{5}\b)/gi, "")
+    .replace(/\s+,/g, ",")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 /** Lat/lon for a street address, or null if it can't be found. Waits so requests stay 1 per second. */
-export async function lookupAddress(address: string): Promise<{ lat: number; lon: number } | null> {
-  const key = address.trim().toLowerCase();
+export async function lookupAddress(raw: string): Promise<{ lat: number; lon: number } | null> {
+  const address = geocodeQuery(raw);
+  const key = address.toLowerCase();
   if (!key) return null;
   const cache = geoCache();
   if (key in cache) {
@@ -131,7 +142,14 @@ export async function lookupAddress(address: string): Promise<{ lat: number; lon
   // Every FirstKnock territory is in California; without the state "1 Main St, Mountain View" can land elsewhere.
   const full = /\b(CA|California)\b/i.test(address) ? address : `${address}, CA`;
   const q = new URLSearchParams({ q: full, format: "json", limit: "1", countrycodes: "us" });
-  const res = await fetch(`https://nominatim.openstreetmap.org/search?${q}`, { headers: { Accept: "application/json" } });
+  const search = () => fetch(`https://nominatim.openstreetmap.org/search?${q}`, { headers: { Accept: "application/json" } });
+  let res = await search();
+  if (!res.ok) {
+    // One slow retry: a busy moment shouldn't drop a stop from the route.
+    await new Promise((r) => setTimeout(r, 3000));
+    lastLookup = Date.now();
+    res = await search();
+  }
   if (!res.ok) throw new Error("The address lookup is busy. Try again in a minute.");
   const data = (await res.json()) as { lat: string; lon: string }[];
   const found = data[0] ? { lat: Number(data[0].lat), lon: Number(data[0].lon) } : null;
