@@ -55,7 +55,7 @@ export default function SavedRouteView() {
   }, []);
 
   const left = useMemo(() => (route ? route.stops.filter((s) => !route.visits[s.id]) : []), [route]);
-  const links = useMemo(() => googleMapsLinks(left, route?.start ?? null), [left, route?.start]);
+  const links = useMemo(() => googleMapsLinks(left), [left]);
   const points = useMemo<MapPoint[]>(
     () => (route?.stops ?? []).map((s) => ({ id: s.id, lat: s.lat, lon: s.lon, label: s.name, detail: s.address, heat: route?.visits[s.id] ? "Done" : "" })),
     [route],
@@ -190,7 +190,7 @@ export default function SavedRouteView() {
             ))}
             <button className="ghost" disabled={!!busy} onClick={resortFromHere}>{busy === "resort" ? "Re-sorting…" : "📍 Re-sort from where I am"}</button>
           </div>
-          {links.length > 1 && <p className="muted">Google Maps takes about 10 stops per link, so long routes come in parts.</p>}
+          {links.length > 1 && <p className="muted">Google Maps takes about 9 stops per link, so long routes come in parts. Each part starts from where you are: open the next one when you finish the last.</p>}
         </>
       ) : (
         <div className="notice ok">🎉 Every stop on this route is knocked. Your visits are logged in <Link href="/pipeline/">My Pipeline</Link>.</div>

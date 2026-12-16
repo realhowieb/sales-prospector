@@ -209,7 +209,7 @@ export default function RoutePage() {
   }
 
   const why = useMemo(() => new Map((plan?.stops ?? []).map((x) => [x.id, x])), [plan]);
-  const links = useMemo(() => (route ? googleMapsLinks(route, useHere ? here : null) : []), [route, here, useHere]);
+  const links = useMemo(() => (route ? googleMapsLinks(route) : []), [route]);
   const points = useMemo<MapPoint[]>(
     () => (route ?? []).map((s) => ({ id: s.id, lat: s.lat, lon: s.lon, label: s.name, detail: s.address || "", heat: "" })),
     [route],
@@ -328,7 +328,7 @@ export default function RoutePage() {
               </a>
             ))}
           </div>
-          {links.length > 1 && <p className="muted">Google Maps takes about 10 stops per link, so long routes come in parts. Each part starts where the last one ended.</p>}
+          {links.length > 1 && <p className="muted">Google Maps takes about 9 stops per link, so long routes come in parts. Each part starts from where you are: open the next one when you finish the last.</p>}
           {plan && (
             <div className="notice info plan-summary">
               <b>{plan.by === "ai" ? "✨ Planned for you" : "Planned by priority"}:</b> {plan.summary}{" "}
