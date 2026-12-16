@@ -74,29 +74,22 @@ export function splitOutliers<T extends Located>(stops: T[], limit = 60): [T[], 
 export const routeMiles = (stops: Located[], start?: { lat: number; lon: number } | null) =>
   length(start ? [start, ...stops] : stops);
 
-const MAX_PER_LINK = 10; // Google Maps links take an origin, a destination and up to 8 stops between on phones
+// Google Maps on a phone takes a destination and up to 8 stops between, so a link carries at most 9 stops.
+const MAX_PER_LINK = 9;
 
 /**
- * Google Maps driving directions, split into legs of up to 10 stops (each leg starts where the last ended).
- * With a start, the first leg begins there; otherwise at the first stop.
+ * Google Maps driving directions, split into legs of up to 9 stops.
+ * No link sets a starting point: Google then starts from the phone's location, so "Start" works right away
+ * (with a fixed origin it only offers a preview). Open the next leg once you reach the end of the last one.
  */
-export function googleMapsLinks(stops: Located[], start?: { lat: number; lon: number } | null): string[] {
+export function googleMapsLinks(stops: Located[]): string[] {
   const pt = (p: { lat: number; lon: number }) => `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
   const links: string[] = [];
-  let from: { lat: number; lon: number } | null = start ?? null;
-  let i = 0;
-  while (i < stops.length) {
-    const room = from ? MAX_PER_LINK - 1 : MAX_PER_LINK;
-    const leg = stops.slice(i, i + room);
-    i += leg.length;
-    const origin = from ?? leg[0];
-    const rest = from ? leg : leg.slice(1);
-    if (!rest.length) break;
-    const q = new URLSearchParams({ api: "1", travelmode: "driving", origin: pt(origin), destination: pt(rest[rest.length - 1]) });
-    const between = rest.slice(0, -1);
-    if (between.length) q.set("waypoints", between.map(pt).join("|"));
+  for (let i = 0; i < stops.length; i += MAX_PER_LINK) {
+    const leg = stops.slice(i, i + MAX_PER_LINK);
+    const q = new URLSearchParams({ api: "1", travelmode: "driving", destination: pt(leg[leg.length - 1]) });
+    if (leg.length > 1) q.set("waypoints", leg.slice(0, -1).map(pt).join("|"));
     links.push(`https://www.google.com/maps/dir/?${q}`);
-    from = rest[rest.length - 1];
   }
   return links;
 }
