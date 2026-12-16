@@ -18,6 +18,9 @@ type PlanStop = { id: string; reason: string; tier: "must" | "high" | "normal" }
 type Plan = { stops: PlanStop[]; summary: string; by: "ai" | "score" };
 const PLAN_COUNTS = [5, 10, 15, 20, 25];
 const COUNT_KEY = "fk.today.closest";   // the same stop count as Today's "Route the closest"
+const CATS_KEY = "fk.route.categories"; // categories the rep added last time, picked again on the next visit
+const savedCats = (): string[] => { try { const v = JSON.parse(localStorage.getItem(CATS_KEY) || "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; } };
+const keepCats = (cats: string[]) => { try { localStorage.setItem(CATS_KEY, JSON.stringify(cats)); } catch {} };
 const hhmm = (iso: string) => { const d = new Date(iso); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).toLowerCase();
 
@@ -40,6 +43,7 @@ export default function RoutePage() {
   const [saveError, setSaveError] = useState("");
   const [plan, setPlan] = useState<Plan | null>(null);
   const [planCount, setPlanCount] = useState(15);
+  const [cats, setCats] = useState<string[]>([]); // categories added on top of the due follow-ups
 
   useEffect(() => {
     const picked = new URLSearchParams(location.search).get("from") === "picked" ? takeRouteStops() : [];
@@ -69,7 +73,11 @@ export default function RoutePage() {
         }
         list.sort((a, b) => Number(b.due) - Number(a.due) || a.name.localeCompare(b.name));
         setCands(list);
-        setChosen(new Set(list.filter((c) => c.due).map((c) => c.id)));
+        // Today's picks: every due follow-up, plus the categories added last time (if any leads still have them).
+        const have = new Set(list.map((c) => c.entry?.category).filter(Boolean));
+        const again = savedCats().filter((c) => have.has(c));
+        setCats(again);
+        setChosen(new Set(list.filter((c) => c.due || (c.entry?.category && again.includes(c.entry.category))).map((c) => c.id)));
       })
       .catch((e) => setError((e as Error).message));
   }, []);
@@ -226,6 +234,29 @@ export default function RoutePage() {
 
   const toggle = (id: string) => setChosen((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const dueIds = cands.filter((c) => c.due).map((c) => c.id);
+  const catCount = new Map<string, number>();
+  for (const c of cands) if (c.entry?.category) catCount.set(c.entry.category, (catCount.get(c.entry.category) ?? 0) + 1);
+  const catList = [...catCount.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  const inCat = (cat: string) => cands.filter((c) => c.entry?.category === cat).map((c) => c.id);
+  const addCat = (cat: string) => {
+    if (!cat || cats.includes(cat)) return;
+    const next = [...cats, cat];
+    setCats(next);
+    keepCats(next);
+    setChosen((prev) => new Set([...prev, ...inCat(cat)]));
+  };
+  const dropCat = (cat: string) => {
+    const next = cats.filter((c) => c !== cat);
+    setCats(next);
+    keepCats(next);
+    const gone = new Set(inCat(cat));
+    // A due follow-up stays picked even if it's in that category.
+    setChosen((prev) => new Set([...prev].filter((id) => !gone.has(id) || dueIds.includes(id))));
+  };
+  const todayPicks = () => {
+    const keep = new Set(cats);
+    setChosen(new Set(cands.filter((c) => c.due || (c.entry?.category && keep.has(c.entry.category))).map((c) => c.id)));
+  };
 
   return (
     <div className="page">
@@ -266,12 +297,31 @@ export default function RoutePage() {
             <b>{fromPicked ? "Leads you picked" : "Your open leads"}</b>
             <span className="muted">{chosen.size} of {cands.length} picked</span>
             <span style={{ flex: 1 }} />
+            {!fromPicked && (dueIds.length > 0 || cats.length > 0) && (
+              <button className="small ghost" onClick={todayPicks}
+                title="Follow-ups due today or overdue, plus the categories below">📅 Today</button>
+            )}
             {!fromPicked && dueIds.length > 0 && (
               <button className="small ghost" onClick={() => setChosen(new Set(dueIds))}>Call list only</button>
             )}
             <button className="small ghost" onClick={() => setChosen(new Set(cands.map((c) => c.id)))}>All</button>
             <button className="small ghost" onClick={() => setChosen(new Set())}>None</button>
           </div>
+          {!fromPicked && catList.length > 0 && (
+            <div className="row route-cats" style={{ marginBottom: 8, gap: 6 }}>
+              <select aria-label="Add a category to today's route" value="" onChange={(e) => addCat(e.target.value)}>
+                <option value="">+ Add a category…</option>
+                {catList.filter(([c]) => !cats.includes(c)).map(([c, n]) => <option key={c} value={c}>{c} ({n})</option>)}
+              </select>
+              {cats.map((c) => (
+                <span key={c} className="tag">
+                  {c} ({catCount.get(c) ?? 0}){" "}
+                  <button className="small ghost" aria-label={`Take ${c} off`} onClick={() => dropCat(c)} style={{ padding: "0 4px" }}>×</button>
+                </span>
+              ))}
+              {cats.length > 0 && <span className="muted" style={{ fontSize: "0.85rem" }}>Picked again next time, with the due follow-ups.</span>}
+            </div>
+          )}
           <ul className="stop-pick">
             {cands.map((c) => (
               <li key={c.id}>
@@ -281,7 +331,7 @@ export default function RoutePage() {
                 </label>
                 <span className="muted">
                   {c.address || (located(c) ? "On the map" : "No address yet")}
-                  {c.due ? " · due" : ""}{c.stage ? ` · ${c.stage}` : ""}
+                  {c.due ? " · due" : ""}{c.stage ? ` · ${c.stage}` : ""}{c.entry?.category ? ` · ${c.entry.category}` : ""}
                 </span>
               </li>
             ))}

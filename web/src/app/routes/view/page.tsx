@@ -11,6 +11,9 @@ import { flushOutbox, isOffline, leadsCopy, outbox, queueVisit, routeCopy, saveL
 
 const LeadMap = dynamic(() => import("@/components/LeadMap"), { ssr: false, loading: () => <p className="muted">Loading map…</p> });
 
+const dayFrom = (days: number) => { const d = new Date(); d.setDate(d.getDate() + days); return d.toLocaleDateString("en-CA"); };
+const shortDay = (ymd: string) => new Date(`${ymd}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+
 const at = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
 
 /** One saved route: the map, Google Maps links for the stops still to knock, and a check-off list. */
@@ -24,6 +27,7 @@ export default function SavedRouteView() {
   const [savedCopy, setSavedCopy] = useState(false); // showing the copy kept on this phone (no signal)
   const [waiting, setWaiting] = useState(0); // door visits queued while offline
   const [noteFor, setNoteFor] = useState<{ id: string; why: string } | null>(null); // the quick note after someone answered
+  const [skipping, setSkipping] = useState<string | null>(null); // the stop whose Skip choices are open
 
   // Keep a copy of the route on the phone every time it changes, so it opens without signal.
   const show = (r: SavedRoute) => { saveRouteCopy(r); setRoute(r); };
@@ -152,6 +156,27 @@ export default function SavedRouteView() {
   };
 
   const remove = async (stopId: string) => put({ stops: route.stops.filter((s) => s.id !== stopId) }, stopId);
+
+  /** Skip a stop and move the lead's follow-up, so a skipped door comes back instead of dropping out of sight. */
+  const skipUntil = async (stopId: string, days: number) => {
+    const e = leads.get(stopId);
+    if (!e) return remove(stopId);
+    const when = dayFrom(days);
+    const line = `${dayFrom(0)} · Skipped on route "${route.name}", follow up ${shortDay(when)}`;
+    setBusy(stopId);
+    setError("");
+    const body = { name: e.name, category: e.category ?? "", stage: e.stage, outcome: e.outcome ?? "", next_follow_up: when,
+      note: `${line}${e.note ? `\n${e.note}` : ""}`.slice(0, 4000) };
+    try {
+      const saved = await api<PipelineEntry>(`/v1/pipeline/${encodeURIComponent(stopId)}`, { method: "PUT", body });
+      setLeads((m) => new Map(m).set(stopId, { ...e, ...saved }));
+    } catch (err) {
+      setBusy("");
+      return setError(isOffline(err) ? "No signal: couldn't move the follow-up. Try Skip again when you're back online." : (err as Error).message);
+    }
+    setSkipping(null);
+    await remove(stopId);
+  };
   const done = route.stops.length - left.length;
   const nextId = left[0]?.id;
 
@@ -213,12 +238,24 @@ export default function SavedRouteView() {
                     <span className="tag">{v.outcome} · {at(v.at)}</span>
                     <button className="small ghost undo" disabled={busy === s.id} onClick={() => undo(s.id)}>Undo</button>
                   </div>
+                ) : skipping === s.id ? (
+                  <div className="visit" role="group" aria-label={`Skip ${s.name}`}>
+                    <span className="muted">Skip and follow up:</span>
+                    {leads.get(s.id) && <>
+                      <button className="small" disabled={busy === s.id} onClick={() => skipUntil(s.id, 1)}>Tomorrow</button>
+                      <button className="small ghost" disabled={busy === s.id} onClick={() => skipUntil(s.id, 7)}>Next week</button>
+                    </>}
+                    <button className="small ghost" disabled={busy === s.id} onClick={() => { setSkipping(null); remove(s.id); }}
+                      title="Take it off this route and leave the lead as it is">{leads.get(s.id) ? "Just skip" : "Skip"}</button>
+                    <button className="small ghost" disabled={busy === s.id} onClick={() => setSkipping(null)}>Cancel</button>
+                    {leads.get(s.id)?.next_follow_up && <span className="muted" style={{ fontSize: "0.85rem" }}>Follow-up now {shortDay(leads.get(s.id)!.next_follow_up!)}</span>}
+                  </div>
                 ) : (
                   <div className="visit" role="group" aria-label={`Log a visit at ${s.name}`}>
                     {VISITS.map((visit) => (
                       <button key={visit.label} className="small ghost" disabled={busy === s.id} onClick={() => knock(s.id, visit)}>{visit.label}</button>
                     ))}
-                    <button className="small ghost" disabled={busy === s.id} onClick={() => remove(s.id)} title="Take this stop off the route">Skip</button>
+                    <button className="small ghost" disabled={busy === s.id} onClick={() => setSkipping(s.id)} title="Take this stop off the route">Skip</button>
                   </div>
                 )}
               </span>
