@@ -1268,6 +1268,7 @@ alter table pipeline_entries add column if not exists phone   text;
 alter table pipeline_entries add column if not exists lat     double precision;
 alter table pipeline_entries add column if not exists lon     double precision;
 alter table pipeline_entries add column if not exists won_at  date;
+alter table pipeline_entries add column if not exists email   text;   -- migrations/042_pipeline_email.sql
 
 alter table lead_digests add column if not exists frequency text not null default 'weekly';
 alter table lead_digests add column if not exists include_calls boolean not null default true;

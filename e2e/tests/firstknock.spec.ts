@@ -190,6 +190,83 @@ test("My Pipeline: importing a FirstKnock-style CSV fills the Address box and sk
   expect(puts[1].body).toMatchObject({ address: "9 Pine Ave, Palo Alto 94301", phone: "(650) 555-0199", outcome: "" });
 });
 
+test("My Pipeline: find duplicate cards and merge them; pick several leads and remove them together", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  const lead = (id: string, name: string, extra: object = {}) =>
+    ({ prospect_id: id, name, category: "Restaurant", stage: "New lead", note: "", next_follow_up: null, outcome: "", ...extra });
+  let entries = [
+    lead("node/1", "Deedee's", { address: "341 Lafayette St, Santa Clara", updated_at: "2026-11-01T00:00:00Z" }),
+    lead("osm-node-1", "deedee's", { note: "2026-11-30 · Visit: Talked to owner", stage: "Contacted", updated_at: "2026-11-30T00:00:00Z" }),
+    lead("node/2", "Tony's Pizza", { address: "1 Main St, Redwood City" }),
+    lead("node/3", "Tony's Pizza", { address: "99 Elm St, Menlo Park" }),   // a second location, not a duplicate
+    lead("node/4", "Old Lead A", { stage: "Passed" }),
+    lead("node/5", "Old Lead B", { stage: "Passed" }),
+  ];
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => OPTIONS,
+    "GET /v1/pipeline": () => ({ entries }),
+    "POST /v1/pipeline-merge": (c) => {
+      const b = c.body as { keep: string; drop: string[] };
+      const kept = { ...entries.find((e) => e.prospect_id === b.keep)!, address: "341 Lafayette St, Santa Clara" };
+      entries = entries.filter((e) => !b.drop.includes(e.prospect_id));
+      return { entry: kept, removed: b.drop };
+    },
+    "DELETE /v1/pipeline/*": (c) => { entries = entries.filter((e) => e.prospect_id !== decodeURIComponent(c.path.split("/").pop()!)); return { ok: true }; },
+  });
+  await page.goto(`${FIRSTKNOCK}/pipeline/`);
+  await page.getByRole("button", { name: "🔁 1 duplicate" }).click();
+  await expect(page.getByText("1 business has more than one card")).toBeVisible();
+  // The card touched last is kept by default; the rep can pick the other.
+  await expect(page.getByRole("radio").nth(1)).toBeChecked();
+  await page.getByRole("radio").first().check();
+  await page.getByRole("button", { name: "Merge", exact: true }).click();
+  await expect(page.getByText("No duplicates left.")).toBeVisible();
+  expect(calls.find((c) => c.path === "/v1/pipeline-merge")!.body).toEqual({ keep: "node/1", drop: ["osm-node-1"] });
+  await expect(page.getByRole("button", { name: /duplicate/ })).toHaveCount(0);
+
+  page.on("dialog", (d) => d.accept());
+  await page.getByLabel("Pick Old Lead A").check();
+  await page.getByLabel("Pick Old Lead B").check();
+  await page.getByRole("region", { name: "Picked leads" }).getByRole("button", { name: "Remove 2" }).click();
+  await expect(page.getByText("Removed 2 leads.")).toBeVisible();
+  expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual(["/v1/pipeline/node%2F4", "/v1/pipeline/node%2F5"]);
+  await expect(page.getByRole("region", { name: "Picked leads" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Old Lead A" })).toHaveCount(0);
+});
+
+test("My Pipeline: save an email on a lead; ✉️ opens the mail app and logs the email with a follow-up", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => OPTIONS,
+    "GET /v1/pipeline": () => ({ email_ok: true, entries: [
+      { prospect_id: "node/1", name: "Tenzai", category: "Office", stage: "New lead", note: "Build-out", next_follow_up: null, outcome: "",
+        email: "press@tenzai.example" },
+      { prospect_id: "node/2", name: "MoonTea", category: "Cafe", stage: "Contacted", note: "", next_follow_up: null, outcome: "" },
+    ] }),
+    "PUT /v1/pipeline/*": (c) => ({ prospect_id: decodeURIComponent(c.path.split("/").pop()!), ...(c.body as object) }),
+  });
+  await page.goto(`${FIRSTKNOCK}/pipeline/`);
+  // Don't actually leave for a mail app in the test.
+  await page.evaluate(() => document.addEventListener("click", (e) => { if ((e.target as HTMLElement).closest('a[href^="mailto:"]')) e.preventDefault(); }, true));
+  const mail = page.getByRole("link", { name: "✉️ press@tenzai.example" });
+  await expect(mail).toHaveAttribute("href", "mailto:press@tenzai.example");
+  await mail.click();
+  await expect(page.getByRole("dialog", { name: "Quick note for Tenzai" })).toBeVisible();
+  const put = calls.find((c) => c.method === "PUT")!;
+  expect(put.body).toMatchObject({ outcome: "Emailed", stage: "Contacted", email: "press@tenzai.example" });
+  expect((put.body as { note: string }).note).toMatch(/^\d{4}-\d{2}-\d{2} · Emailed press@tenzai\.example\nBuild-out$/);
+  await page.getByRole("dialog").getByRole("button", { name: "Not now" }).first().click();
+
+  const moon = page.locator(".card", { hasText: "MoonTea" });
+  await moon.getByLabel("Email").fill("moontea@example.com");
+  await moon.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => calls.filter((c) => c.method === "PUT").length).toBe(2);
+  expect(calls.filter((c) => c.method === "PUT")[1].body).toMatchObject({ email: "moontea@example.com" });
+  await expect(page.getByRole("link", { name: "✉️ moontea@example.com" })).toBeVisible();
+});
+
 test("Route: add a category to today's picks, and it's picked again next time with the due follow-ups", async ({ page, context }) => {
   await signIn(context, { pro: true });
   const e = (id: string, name: string, category: string, next_follow_up: string | null) =>

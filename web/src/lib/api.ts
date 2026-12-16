@@ -96,6 +96,7 @@ export type PipelineEntry = {
   lat?: number | null;
   lon?: number | null;
   won_at?: string | null;
+  email?: string | null; // saved once the database has migrations/042
   opener?: string; // computed by the API for the rep's trade
 };
 

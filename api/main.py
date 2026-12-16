@@ -1438,9 +1438,15 @@ class PipelineEntry(BaseModel):
     lat: float | None = Field(None, ge=-90, le=90)
     lon: float | None = Field(None, ge=-180, le=180)
     won_at: date | None = None
+    email: str | None = Field(None, max_length=200)
 
 
-OPTIONAL_PIPELINE_FIELDS = ("last_contacted", "call_attempts", "address", "phone", "lat", "lon", "won_at")
+OPTIONAL_PIPELINE_FIELDS = ("last_contacted", "call_attempts", "address", "phone", "lat", "lon", "won_at", "email")
+
+
+class PipelineMerge(BaseModel):
+    keep: str = Field(..., min_length=1, max_length=200)
+    drop: list[str] = Field(..., min_length=1, max_length=20)
 
 
 def _is_new_lead(prospect_id: str) -> bool:
@@ -1456,7 +1462,27 @@ def pipeline_list(trade: str = trades.DEFAULT_TRADE, user: User = Depends(curren
         pid = str(r.get("prospect_id") or "")
         bucket = trades.bucket_of_text(f"{r.get('category') or ''} {r.get('name') or ''}")
         r["opener"] = trades.opener(trade, bucket, str(r.get("category") or ""), established=not _is_new_lead(pid))
-    return {"count": len(rows), "entries": rows}
+    return {"count": len(rows), "entries": rows, "email_ok": pipe.email_ok()}
+
+
+@app.post("/v1/pipeline-merge")
+def pipeline_merge(body: PipelineMerge, user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    """Merge duplicate cards for one business into `keep`: notes joined, blanks filled, door knocks moved, copies removed."""
+    drop_ids = [d for d in dict.fromkeys(body.drop) if d != body.keep]
+    if not drop_ids:
+        raise HTTPException(422, "Pick at least one other card to merge in.")
+    rows = {r.get("prospect_id"): r for r in pipe.list_entries(settings, user)}
+    if body.keep not in rows or any(d not in rows for d in drop_ids):
+        raise HTTPException(404, "One of those leads isn't in your pipeline anymore. Reload and try again.")
+    merged = rows[body.keep]
+    for d in drop_ids:
+        merged = {**pipe.merge_entries(merged, rows[d]), "updated_at": merged.get("updated_at")}
+    merged.pop("updated_at", None)
+    saved = pipe.upsert_entry(settings, user, body.keep, merged)
+    for d in drop_ids:
+        visits.move_visits(settings, user, d, body.keep)
+        pipe.delete_entry(settings, user, d)
+    return {"entry": {**saved, "prospect_id": body.keep}, "removed": drop_ids}
 
 
 # `:path` because Discover leads have OpenStreetMap ids with a slash ("node/123").

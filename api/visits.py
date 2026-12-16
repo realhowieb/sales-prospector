@@ -62,6 +62,23 @@ def log_visit(settings: Settings, user: User, prospect_id: str, outcome: str, lo
     return True
 
 
+def move_visits(settings: Settings, user: User, from_id: str, to_id: str) -> bool:
+    """Put one lead's door knocks on another (when two cards for the same business are merged). Best effort."""
+    if not settings.supabase_service_key:
+        return False
+    try:
+        r = requests.patch(_url(settings), headers=_headers(settings),
+                           params={"owner_user_id": f"eq.{user.id}", "prospect_id": f"eq.{from_id}"},
+                           json={"prospect_id": to_id[:200]}, timeout=15)
+    except requests.RequestException as exc:
+        _report("Couldn't reach the database to move door knocks to a merged lead", exc)
+        return False
+    if r.status_code >= 400:
+        _report(f"Moving door knocks to a merged lead failed ({r.status_code}): {r.text[:300]}")
+        return False
+    return True
+
+
 def _no_conflict_index(r) -> bool:
     return "42P10" in r.text or "ON CONFLICT" in r.text
 
