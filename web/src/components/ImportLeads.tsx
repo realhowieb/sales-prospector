@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { api, parseCsv, type PipelineEntry } from "@/lib/api";
-import { shrinkPhoto } from "@/lib/field";
+import { addressFromNote, shrinkPhoto } from "@/lib/field";
 
 export type ListRow = { name: string; address: string; city: string; zip: string; phone: string; category: string; contact: string; email: string; website: string };
 
@@ -43,6 +43,21 @@ export function rowsFromCsv(records: Record<string, string>[]): ListRow[] {
 
 const keyOf = (name: string, address: string) => `${norm(name)}|${norm(address).slice(0, 12)}`;
 
+/**
+ * Finds leads already in the pipeline: the same name at the same address, or the same name when the
+ * new row has no address. A lead's address is its Address box, or the one in its note.
+ */
+export function pipelineMatcher(existing: PipelineEntry[]) {
+  const have = new Map<string, PipelineEntry>();
+  const haveNames = new Map<string, PipelineEntry>();
+  for (const e of existing) {
+    have.set(keyOf(e.name || "", e.address || addressFromNote(e.note || "")), e);
+    haveNames.set(norm(e.name || ""), e);
+  }
+  return (name: string, address: string): PipelineEntry | undefined =>
+    have.get(keyOf(name, address)) ?? (address ? undefined : haveNames.get(norm(name)));
+}
+
 /** Import a lead list: a CSV file (any columns) or photos of a list, previewed before anything is saved. */
 export default function ImportLeads({ existing, onDone, onClose, onOwnExport }: {
   existing: PipelineEntry[]; onDone: (n: number) => void; onClose: () => void;
@@ -55,9 +70,8 @@ export default function ImportLeads({ existing, onDone, onClose, onOwnExport }: 
   const csv = useRef<HTMLInputElement>(null);
   const photo = useRef<HTMLInputElement>(null);
 
-  const have = new Set(existing.map((e) => keyOf(e.name || "", e.address || "")));
-  const haveNames = new Set(existing.map((e) => norm(e.name || "")));
-  const dupe = (r: ListRow) => have.has(keyOf(r.name, r.address)) || (!r.address && haveNames.has(norm(r.name)));
+  const known = pipelineMatcher(existing);
+  const dupe = (r: ListRow) => Boolean(known(r.name, r.address));
   const seen = new Set<string>();
   const unique = rows.filter((r) => { const k = keyOf(r.name, r.address); if (seen.has(k)) return false; seen.add(k); return true; });
   const toImport = unique.filter((r) => !(skipDupes && dupe(r)));

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import AddLead from "@/components/AddLead";
-import ImportLeads from "@/components/ImportLeads";
+import ImportLeads, { pipelineMatcher } from "@/components/ImportLeads";
 import PipelineTabs from "@/components/PipelineTabs";
 import QuickNote from "@/components/QuickNote";
 import { api, ApiError, downloadCsv, parseCsv, toCsv, type Options, type PipelineEntry } from "@/lib/api";
@@ -260,29 +260,54 @@ export default function Pipeline() {
       setError("That CSV has no rows with a name column. Export your pipeline first to see the expected columns.");
       return;
     }
-    let done = 0;
+    // A row with a lead's own id updates that lead (restoring an export). A row with a new id for a business
+    // you already have (same name and address) is skipped, so a list imported twice doesn't make copies.
+    const byId = new Map((entries ?? []).map((e) => [e.prospect_id, e]));
+    const known = pipelineMatcher(entries ?? []);
+    const skipped: string[] = [];
+    const seen = new Set<string>();
+    const todo: { id: string; body: Record<string, unknown> }[] = [];
     for (const r of usable) {
       const name = (r.name || r.business).trim();
+      const note = r.note || "";
+      const address = (r.address || r.street || "").trim() || addressFromNote(note);
       const id = (r.prospect_id || r.id || "").trim() || `import-${slug(name)}`;
+      const mine = byId.get(id);
+      if (!mine && (known(name, address) || seen.has(`${name}|${address}`.toLowerCase()))) {
+        skipped.push(name);
+        continue;
+      }
+      seen.add(`${name}|${address}`.toLowerCase());
       const attempts = Number.parseInt(r.call_attempts || "", 10);
       const body: Record<string, unknown> = {
-        name, category: r.category || "", stage: stages.includes(r.stage) ? r.stage : "New lead", note: r.note || "",
+        name, category: r.category || "", stage: stages.includes(r.stage) ? r.stage : "New lead", note,
         next_follow_up: /^\d{4}-\d{2}-\d{2}$/.test(r.next_follow_up || "") ? r.next_follow_up : null,
+        outcome: ("outcome" in r ? r.outcome : mine?.outcome) || "",
       };
       if (/^\d{4}-\d{2}-\d{2}$/.test(r.last_contacted || "")) body.last_contacted = r.last_contacted;
       if (Number.isFinite(attempts) && attempts >= 0) body.call_attempts = Math.min(attempts, 999);
-      setInfo(`Importing ${done + 1} of ${usable.length}…`);
+      // Fill the Address box (from the address column, else the note) so the lead can be routed. Left out when
+      // there's none, so a re-import never clears an address already saved.
+      if (address) body.address = address.slice(0, 300);
+      if ((r.phone || "").trim()) body.phone = r.phone.trim().slice(0, 60);
+      todo.push({ id, body });
+    }
+    let done = 0;
+    for (const { id, body } of todo) {
+      setInfo(`Importing ${done + 1} of ${todo.length}…`);
       try {
         await api(`/v1/pipeline/${encodeURIComponent(id)}`, { method: "PUT", body });
         done++;
       } catch (e) {
-        setError(`Stopped after ${done} of ${usable.length}: ${(e as Error).message}`);
+        setError(`Stopped after ${done} of ${todo.length}: ${(e as Error).message}`);
         break;
       }
     }
     const r = await api<{ entries: PipelineEntry[] }>("/v1/pipeline").catch(() => null);
     if (r) setEntries(r.entries);
-    setInfo(`Imported ${done} lead${done === 1 ? "" : "s"}.`);
+    const names = skipped.slice(0, 5).join(", ") + (skipped.length > 5 ? `, and ${skipped.length - 5} more` : "");
+    setInfo(`Imported ${done} lead${done === 1 ? "" : "s"}.` +
+      (skipped.length ? ` Skipped ${skipped.length} already in your pipeline: ${names}.` : ""));
   }
 
   const update = (id: string, patch: Partial<PipelineEntry>) =>
