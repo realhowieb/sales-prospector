@@ -101,6 +101,77 @@ test("Saved route: check off a stop logs the visit on the lead and ticks the sto
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
+test("Saved route: Skip can move the lead's follow-up to tomorrow before taking the stop off", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  const route = {
+    id: 7, name: "Sat · Redwood City", start: null, visits: {} as Record<string, { outcome: string; at: string }>,
+    stops: PROSPECTS.map((p) => ({ id: p.id, name: p.name, address: p.address, lat: p.lat, lon: p.lon })),
+  };
+  const lead = { prospect_id: "node/101", name: "KY's Auto Repair", category: "Auto Services", stage: "Contacted", note: "Owner in Tuesdays",
+    next_follow_up: "2026-01-02", outcome: "Come back", address: "2633 El Camino Real" };
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/routes/7": () => route,
+    "GET /v1/pipeline": () => ({ count: 1, entries: [lead] }),
+    "PUT /v1/pipeline/*": (c) => ({ ...lead, ...(c.body as object) }),
+    "PUT /v1/routes/7": (c) => Object.assign(route, c.body as object),
+  });
+  await page.route("**/tile.openstreetmap.org/**", (r) => r.abort());
+  await page.goto(`${FIRSTKNOCK}/routes/view/?id=7`);
+  await page.getByRole("group", { name: "Log a visit at KY's Auto Repair" }).getByRole("button", { name: "Skip" }).click();
+  const skip = page.getByRole("group", { name: "Skip KY's Auto Repair" });
+  await expect(skip.getByRole("button", { name: "Next week" })).toBeVisible();
+  await skip.getByRole("button", { name: "Tomorrow" }).click();
+  await expect(page.getByText("KY's Auto Repair")).toHaveCount(0);
+  const d = new Date(); d.setDate(d.getDate() + 1);
+  const put = calls.find((c) => c.method === "PUT" && c.path === "/v1/pipeline/node%2F101")!;
+  expect(put.body).toMatchObject({ next_follow_up: d.toLocaleDateString("en-CA"), stage: "Contacted", outcome: "Come back" });
+  expect((put.body as { note: string }).note).toMatch(/^\d{4}-\d{2}-\d{2} · Skipped on route "Sat · Redwood City", follow up .+\nOwner in Tuesdays$/);
+  expect(put.body).not.toHaveProperty("address");   // the address and map spot stay as they are
+  const routePut = calls.find((c) => c.method === "PUT" && c.path === "/v1/routes/7")!;
+  expect((routePut.body as { stops: { id: string }[] }).stops.map((s) => s.id)).toEqual(["way/202", "node/303"]);
+  // A stop that isn't a saved lead: Skip just takes it off.
+  await page.getByRole("group", { name: "Log a visit at Lynn Auto Machine" }).getByRole("button", { name: "Skip" }).click();
+  await expect(page.getByRole("group", { name: "Skip Lynn Auto Machine" }).getByRole("button", { name: "Tomorrow" })).toHaveCount(0);
+  await page.getByRole("group", { name: "Skip Lynn Auto Machine" }).getByRole("button", { name: "Skip" }).click();
+  await expect(page.getByText("Lynn Auto Machine")).toHaveCount(0);
+});
+
+test("Route: add a category to today's picks, and it's picked again next time with the due follow-ups", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  const e = (id: string, name: string, category: string, next_follow_up: string | null) =>
+    ({ prospect_id: id, name, category, stage: "New lead", note: "", next_follow_up, address: `${id} Main St, Redwood City, CA 94063` });
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/pipeline": () => ({ count: 4, entries: [
+      e("1", "Due Diner", "Restaurant", "2026-01-01"),
+      e("2", "Knock Co", "Knock first", null),
+      e("3", "Knock Two", "Knock first", null),
+      e("4", "Later Labs", "Skip", null),
+    ] }),
+  });
+  await page.goto(`${FIRSTKNOCK}/route/`);
+  const box = (name: string) => page.getByRole("checkbox", { name });
+  await expect(box("Due Diner")).toBeChecked();
+  await expect(box("Knock Co")).not.toBeChecked();
+  await page.getByLabel("Add a category to today's route").selectOption("Knock first");
+  await expect(box("Knock Co")).toBeChecked();
+  await expect(box("Knock Two")).toBeChecked();
+  await expect(box("Later Labs")).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "Build route (3)" })).toBeVisible();
+  // Next visit: the due follow-ups and "Knock first" are picked on their own.
+  await page.reload();
+  await expect(box("Knock Co")).toBeChecked();
+  await expect(box("Due Diner")).toBeChecked();
+  await page.getByRole("button", { name: "None" }).click();
+  await page.getByRole("button", { name: "📅 Today" }).click();
+  await expect(page.getByRole("button", { name: "Build route (3)" })).toBeVisible();
+  // Taking the category off unpicks its leads but keeps the due ones.
+  await page.getByRole("button", { name: "Take Knock first off" }).click();
+  await expect(box("Knock Co")).not.toBeChecked();
+  await expect(box("Due Diner")).toBeChecked();
+});
+
 test("Saved route: after talking to the owner, hold 🎤 and say it; the AI writes the note and sets the follow-up", async ({ page, context }) => {
   await signIn(context, { pro: true });
   // The phone's speech-to-text, faked: says one sentence while the button is held, stops when it's let go.
