@@ -137,6 +137,59 @@ test("Saved route: Skip can move the lead's follow-up to tomorrow before taking 
   await expect(page.getByText("Lynn Auto Machine")).toHaveCount(0);
 });
 
+test("Saved route: a phone without the Google Maps app can switch to 4-stop links, and it's remembered", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  const stops = [1, 2, 3, 4, 5].map((i) => ({ id: `s${i}`, name: `Stop ${i}`, address: `${i} Main St`, lat: 37.4 + i / 100, lon: -122.2 }));
+  await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/routes/7": () => ({ id: 7, name: "Five stops", start: null, visits: {}, stops }),
+    "GET /v1/pipeline": () => ({ count: 0, entries: [] }),
+  });
+  await page.route("**/tile.openstreetmap.org/**", (r) => r.abort());
+  await page.goto(`${FIRSTKNOCK}/routes/view/?id=7`);
+  const maps = page.getByRole("link", { name: /in Google Maps/ });
+  await expect(maps).toHaveCount(1);
+  expect(new URL((await maps.getAttribute("href"))!).searchParams.get("waypoints")!.split("|")).toHaveLength(4);
+  await page.getByLabel(/No Google Maps app on this phone/).check();
+  await expect(maps).toHaveCount(2);
+  await expect(page.getByRole("link", { name: "🧭 Open in Google Maps · part 1 of 2" })).toBeVisible();
+  const first = new URL((await maps.first().getAttribute("href"))!).searchParams;
+  expect(first.get("waypoints")!.split("|")).toHaveLength(3);   // the browser's limit
+  expect(first.get("origin")).toBeNull();
+  await page.reload();
+  await expect(maps).toHaveCount(2);
+});
+
+test("My Pipeline: importing a FirstKnock-style CSV fills the Address box and skips leads you already have", async ({ page, context }) => {
+  await signIn(context, { pro: true });
+  const calls = await fakeApi(page, {
+    "GET /v1/me": () => ({ plan: "pro", plan_source: "personal" }),
+    "GET /v1/options": () => OPTIONS,
+    "GET /v1/pipeline": () => ({ entries: [
+      { prospect_id: "import-alpha", name: "Alpha Cafe", category: "Knock first", stage: "Contacted", note: "ADT list · 10 Oak St, Redwood City 94061 · Contact: Al",
+        next_follow_up: null, outcome: "Come back" },
+      { prospect_id: "node/9", name: "Beta Shop", category: "Retail", stage: "New lead", note: "", next_follow_up: null, outcome: "", address: "5 Elm St, Menlo Park" },
+    ] }),
+    "PUT /v1/pipeline/*": (c) => ({ ...(c.body as object) }),
+  });
+  const csv = [
+    "prospect_id,name,category,stage,note,address,phone",
+    'import-alpha,Alpha Cafe,Knock first,Contacted,"ADT list · 10 Oak St, Redwood City 94061 · Contact: Al",,',
+    'import-beta-shop,Beta Shop,Knock first,New lead,"ADT list · 5 Elm St, Menlo Park · Contact: Bo",,',
+    'import-gamma,Gamma Co,Knock first,New lead,ADT list,"9 Pine Ave, Palo Alto 94301",(650) 555-0199',
+  ].join("\n");
+  await page.goto(`${FIRSTKNOCK}/pipeline/`);
+  await page.getByRole("button", { name: "📥 Import a list" }).click();
+  await page.getByLabel("CSV file of leads").setInputFiles({ name: "pipeline.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+  await expect(page.getByText("Imported 2 leads. Skipped 1 already in your pipeline: Beta Shop.")).toBeVisible();
+  const puts = calls.filter((c) => c.method === "PUT");
+  expect(puts.map((p) => p.path)).toEqual(["/v1/pipeline/import-alpha", "/v1/pipeline/import-gamma"]);
+  // The lead's own id: updated, its outcome kept, the address taken from the note.
+  expect(puts[0].body).toMatchObject({ address: "10 Oak St, Redwood City 94061", outcome: "Come back", stage: "Contacted" });
+  expect(puts[0].body).not.toHaveProperty("phone");
+  expect(puts[1].body).toMatchObject({ address: "9 Pine Ave, Palo Alto 94301", phone: "(650) 555-0199", outcome: "" });
+});
+
 test("Route: add a category to today's picks, and it's picked again next time with the due follow-ups", async ({ page, context }) => {
   await signIn(context, { pro: true });
   const e = (id: string, name: string, category: string, next_follow_up: string | null) =>

@@ -4,10 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import type { MapPoint } from "@/components/LeadMap";
+import MapsLinks from "@/components/MapsLinks";
 import { api, type Booking, type PipelineEntry, type SavedRoute } from "@/lib/api";
 import { hoursFromNote, openState, parseHours } from "@/lib/hours";
 import {
-  addressFromNote, googleMapsLinks, located, lookupAddress, miles, orderRoute, routeMiles, splitOutliers, takeRouteStops, whereAmI,
+  addressFromNote, located, lookupAddress, miles, orderRoute, routeMiles, splitOutliers, takeRouteStops, whereAmI,
   type Located, type Stop,
 } from "@/lib/field";
 
@@ -217,7 +218,6 @@ export default function RoutePage() {
   }
 
   const why = useMemo(() => new Map((plan?.stops ?? []).map((x) => [x.id, x])), [plan]);
-  const links = useMemo(() => (route ? googleMapsLinks(route) : []), [route]);
   const points = useMemo<MapPoint[]>(
     () => (route ?? []).map((s) => ({ id: s.id, lat: s.lat, lon: s.lon, label: s.name, detail: s.address || "", heat: "" })),
     [route],
@@ -371,14 +371,7 @@ export default function RoutePage() {
             )}
             {saveError && <div className="notice error">{saveError}{/Upgrade|upgrade/.test(saveError) && <> <Link href="/account/">See plans</Link></>}</div>}
           </div>
-          <div className="row route-links">
-            {links.map((href, i) => (
-              <a key={href} className="button" href={href} target="_blank" rel="noopener noreferrer">
-                🧭 Open in Google Maps{links.length > 1 ? ` · part ${i + 1} of ${links.length}` : ""}
-              </a>
-            ))}
-          </div>
-          {links.length > 1 && <p className="muted">Google Maps takes about 9 stops per link, so long routes come in parts. Each part starts from where you are: open the next one when you finish the last.</p>}
+          <MapsLinks stops={route} label="Open" />
           {plan && (
             <div className="notice info plan-summary">
               <b>{plan.by === "ai" ? "✨ Planned for you" : "Planned by priority"}:</b> {plan.summary}{" "}

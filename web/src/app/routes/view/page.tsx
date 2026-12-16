@@ -4,9 +4,10 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { MapPoint } from "@/components/LeadMap";
+import MapsLinks from "@/components/MapsLinks";
 import QuickNote from "@/components/QuickNote";
 import { api, type PipelineEntry, type SavedRoute } from "@/lib/api";
-import { googleMapsLinks, miles, orderRoute, routeMiles, visitBody, VISITS, type Visit } from "@/lib/field";
+import { miles, orderRoute, routeMiles, visitBody, VISITS, type Visit } from "@/lib/field";
 import { flushOutbox, isOffline, leadsCopy, outbox, queueVisit, routeCopy, saveLeadsCopy, saveRouteCopy } from "@/lib/offline";
 
 const LeadMap = dynamic(() => import("@/components/LeadMap"), { ssr: false, loading: () => <p className="muted">Loading map…</p> });
@@ -59,7 +60,6 @@ export default function SavedRouteView() {
   }, []);
 
   const left = useMemo(() => (route ? route.stops.filter((s) => !route.visits[s.id]) : []), [route]);
-  const links = useMemo(() => googleMapsLinks(left), [left]);
   const points = useMemo<MapPoint[]>(
     () => (route?.stops ?? []).map((s) => ({ id: s.id, lat: s.lat, lon: s.lon, label: s.name, detail: s.address, heat: route?.visits[s.id] ? "Done" : "" })),
     [route],
@@ -207,15 +207,9 @@ export default function SavedRouteView() {
 
       {left.length > 0 ? (
         <>
-          <div className="row route-links">
-            {links.map((href, i) => (
-              <a key={href} className="button" href={href} target="_blank" rel="noopener noreferrer">
-                🧭 {done ? "Remaining stops" : "Open"} in Google Maps{links.length > 1 ? ` · part ${i + 1} of ${links.length}` : ""}
-              </a>
-            ))}
+          <MapsLinks stops={left} label={done ? "Remaining stops" : "Open"}>
             <button className="ghost" disabled={!!busy} onClick={resortFromHere}>{busy === "resort" ? "Re-sorting…" : "📍 Re-sort from where I am"}</button>
-          </div>
-          {links.length > 1 && <p className="muted">Google Maps takes about 9 stops per link, so long routes come in parts. Each part starts from where you are: open the next one when you finish the last.</p>}
+          </MapsLinks>
         </>
       ) : (
         <div className="notice ok">🎉 Every stop on this route is knocked. Your visits are logged in <Link href="/pipeline/">My Pipeline</Link>.</div>

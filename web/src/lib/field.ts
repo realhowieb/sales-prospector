@@ -74,19 +74,21 @@ export function splitOutliers<T extends Located>(stops: T[], limit = 60): [T[], 
 export const routeMiles = (stops: Located[], start?: { lat: number; lon: number } | null) =>
   length(start ? [start, ...stops] : stops);
 
-// Google Maps on a phone takes a destination and up to 8 stops between, so a link carries at most 9 stops.
-const MAX_PER_LINK = 9;
+// The Google Maps app takes a destination and up to 8 stops between, so a link carries at most 9 stops.
+// Google Maps in a phone's browser (no app) takes only 3 between, so there a link carries 4.
+export const MAX_PER_LINK = 9;
+export const BROWSER_PER_LINK = 4;
 
 /**
- * Google Maps driving directions, split into legs of up to 9 stops.
+ * Google Maps driving directions, split into legs of up to `perLink` stops (9 for the app, 4 for a phone's browser).
  * No link sets a starting point: Google then starts from the phone's location, so "Start" works right away
  * (with a fixed origin it only offers a preview). Open the next leg once you reach the end of the last one.
  */
-export function googleMapsLinks(stops: Located[]): string[] {
+export function googleMapsLinks(stops: Located[], perLink = MAX_PER_LINK): string[] {
   const pt = (p: { lat: number; lon: number }) => `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
   const links: string[] = [];
-  for (let i = 0; i < stops.length; i += MAX_PER_LINK) {
-    const leg = stops.slice(i, i + MAX_PER_LINK);
+  for (let i = 0; i < stops.length; i += perLink) {
+    const leg = stops.slice(i, i + perLink);
     const q = new URLSearchParams({ api: "1", travelmode: "driving", destination: pt(leg[leg.length - 1]) });
     if (leg.length > 1) q.set("waypoints", leg.slice(0, -1).map(pt).join("|"));
     links.push(`https://www.google.com/maps/dir/?${q}`);
