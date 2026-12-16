@@ -564,3 +564,11 @@ button.big { font-size: 1.05rem; padding: 12px 18px; }
 @media (max-width: 420px) { .quick-note-boxes { grid-template-columns: 1fr; } }
 .quick-note .talk { padding: 14px; font-size: 1rem; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .quick-note .talk.on { background: var(--err); border-color: var(--err); color: #fff; }
+
+/* My Pipeline: duplicate cards and picking several leads */
+.duplicates .dupe-group { border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+.duplicates .dupe-card { display: flex; align-items: flex-start; gap: 8px; margin: 4px 0; }
+.duplicates .dupe-note { display: block; font-size: 0.85rem; }
+.select-bar { position: sticky; top: 0; z-index: 5; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  padding: 8px 12px; margin: 8px 0; border-radius: 8px; background: var(--panel, #fff); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12); }
+.card header .pick { margin: 0; }

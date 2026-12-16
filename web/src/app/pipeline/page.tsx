@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import AddLead from "@/components/AddLead";
+import Duplicates, { duplicateGroups } from "@/components/Duplicates";
 import ImportLeads, { pipelineMatcher } from "@/components/ImportLeads";
 import PipelineTabs from "@/components/PipelineTabs";
 import QuickNote from "@/components/QuickNote";
@@ -12,7 +13,7 @@ import { addressAt, addressFromNote, buildIcs, downloadFile, localDate, visitFie
 
 const CALL_LIST = "Call list";
 const EXPORT_COLS = ["name", "category", "stage", "next_follow_up", "last_contacted", "call_attempts", "outcome",
-  "address", "phone", "note", "prospect_id"];
+  "address", "phone", "email", "note", "prospect_id"];
 
 
 /** Where a saved lead came from, by its id. */
@@ -67,6 +68,9 @@ export default function Pipeline() {
   const [info, setInfo] = useState("");
   const [saving, setSaving] = useState<string>("");
   const [noteFor, setNoteFor] = useState<{ id: string; why: string } | null>(null);
+  const [emailOk, setEmailOk] = useState(false);   // the database can store an email on a lead (migrations/042)
+  const [dupesOpen, setDupesOpen] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());   // leads ticked for removing together
   const entriesRef = useRef(entries);
   entriesRef.current = entries;
   const fileRef = useRef<HTMLInputElement>(null);
@@ -80,10 +84,33 @@ export default function Pipeline() {
     const saved = localStorage.getItem(SORT_KEY) as Sort | null;   // remember the rep's sort between visits
     if (saved && (SORTS as readonly string[]).includes(saved)) setSort(saved);
     api<Options>("/v1/options").then((o) => setStages(o.stages)).catch(() => {});
-    api<{ entries: PipelineEntry[] }>("/v1/pipeline")
-      .then((r) => setEntries(r.entries))
+    api<{ entries: PipelineEntry[]; email_ok?: boolean }>("/v1/pipeline")
+      .then((r) => { setEntries(r.entries); setEmailOk(Boolean(r.email_ok)); })
       .catch((e) => setError((e as Error).message));
   }, []);
+
+  const dupeCount = useMemo(() => duplicateGroups(entries ?? []).length, [entries]);
+
+  /** Remove every ticked lead, after one confirmation. */
+  async function removePicked() {
+    const ids = [...picked].filter((id) => (entries ?? []).some((e) => e.prospect_id === id));
+    if (!ids.length || !confirm(`Remove ${ids.length} lead${ids.length === 1 ? "" : "s"} from your pipeline? This can't be undone.`)) return;
+    setError("");
+    const gone: string[] = [];
+    for (const [i, id] of ids.entries()) {
+      setInfo(`Removing ${i + 1} of ${ids.length}…`);
+      try {
+        await api(`/v1/pipeline/${encodeURIComponent(id)}`, { method: "DELETE" });
+        gone.push(id);
+      } catch (e) {
+        setError(`Removed ${gone.length} of ${ids.length}, then: ${(e as Error).message}`);
+        break;
+      }
+    }
+    setEntries((prev) => (prev ?? []).filter((e) => !gone.includes(e.prospect_id)));
+    setPicked((prev) => new Set([...prev].filter((id) => !gone.includes(id))));
+    setInfo(`Removed ${gone.length} lead${gone.length === 1 ? "" : "s"}.`);
+  }
 
   const isDue = (e: PipelineEntry) => Boolean(e.next_follow_up && e.next_follow_up <= today);
   const due = (entries ?? []).filter(isDue);
@@ -178,6 +205,7 @@ export default function Pipeline() {
       if ("call_attempts" in extra) body.call_attempts = next.call_attempts ?? 0;
       if ("last_contacted" in extra) body.last_contacted = next.last_contacted || null;
       for (const k of ["address", "phone", "lat", "lon"] as const) if (k in extra) body[k] = next[k] ?? null;
+      if (emailOk) body.email = (next.email ?? "").trim().slice(0, 200) || null;
       if (movedRef.current.has(entry.prospect_id)) {
         Object.assign(body, { address: (next.address ?? "").slice(0, 300) || null, lat: null, lon: null });
         next.lat = next.lon = null;
@@ -231,6 +259,17 @@ export default function Pipeline() {
     }))), "text/calendar");
     setInfo(`Downloaded ${open.length} follow-up${open.length === 1 ? "" : "s"}. Open the file to add them to your calendar; download again after changes (Apple and Outlook update the same events).`);
   }
+
+  /** The ✉️ link opens the rep's mail app; this logs it on the lead and asks for the follow-up. */
+  const logEmail = async (e: PipelineEntry) => {
+    const ok = await save(e, {
+      last_contacted: today,
+      outcome: "Emailed",
+      stage: e.stage === "New lead" ? "Contacted" : e.stage,
+      note: `${today} · Emailed ${e.email}${e.note ? `\n${e.note}` : ""}`.slice(0, 4000),
+    });
+    if (ok) setNoteFor({ id: e.prospect_id, why: "Sent an email" });
+  };
 
   const logCall = async (e: PipelineEntry) => {
     const ok = await save(e, {
@@ -289,6 +328,7 @@ export default function Pipeline() {
       // Fill the Address box (from the address column, else the note) so the lead can be routed. Left out when
       // there's none, so a re-import never clears an address already saved.
       if (address) body.address = address.slice(0, 300);
+      if ((r.email || "").trim()) body.email = r.email.trim().slice(0, 200);
       if ((r.phone || "").trim()) body.phone = r.phone.trim().slice(0, 60);
       todo.push({ id, body });
     }
@@ -406,6 +446,11 @@ export default function Pipeline() {
             <button className="ghost" disabled={!entries.length} onClick={exportCalendar}
               title="Download your follow-up dates for Google, Apple or Outlook Calendar">📅 Add to calendar</button>
             <button className="ghost" onClick={() => setImporting((x) => !x)}>📥 Import a list</button>
+            {dupeCount > 0 && (
+              <button className="ghost" onClick={() => setDupesOpen((x) => !x)} title="Cards that look like the same business">
+                🔁 {dupeCount} duplicate{dupeCount === 1 ? "" : "s"}
+              </button>
+            )}
             {noAddress.length > 0 && (
               <button className="ghost" disabled={Boolean(saving) || info.startsWith("Finding") || info.startsWith("Looking")} onClick={findAddresses}
                 title="Fill in street addresses so these leads can be routed">📍 Find {noAddress.length} missing address{noAddress.length === 1 ? "" : "es"}</button>
@@ -429,6 +474,22 @@ export default function Pipeline() {
               }} />
             </div>
           )}
+          {dupesOpen && (
+            <Duplicates entries={entries} sourceOf={sourceOf} onClose={() => setDupesOpen(false)}
+              onMerged={(kept, removed) => {
+                setEntries((prev) => (prev ?? []).filter((x) => !removed.includes(x.prospect_id))
+                  .map((x) => (x.prospect_id === kept.prospect_id ? { ...x, ...kept } : x)));
+                setPicked((prev) => new Set([...prev].filter((id) => !removed.includes(id))));
+              }} />
+          )}
+          {picked.size > 0 && (
+            <div className="select-bar" role="region" aria-label="Picked leads">
+              <b>{picked.size} picked</b>
+              <button className="small" onClick={removePicked}>Remove {picked.size}</button>
+              <button className="small ghost" onClick={() => setPicked(new Set([...picked, ...shown.map((e) => e.prospect_id)]))}>Pick all {shown.length} shown</button>
+              <button className="small ghost" onClick={() => setPicked(new Set())}>Clear</button>
+            </div>
+          )}
           {!entries.length && <div className="notice info">No saved leads yet. Tick leads on Trigger Leads or Discover and click “Add to pipeline”, or import a CSV.</div>}
           {entries.length > 0 && !shown.length && <div className="notice info">Nothing here. {filter === CALL_LIST ? "No follow-ups are due." : ""} {(filter !== "All" || source !== "All" || category !== "All") && <button className="small ghost" onClick={() => { setFilter("All"); setSource("All"); setCategory("All"); }}>Show all</button>}</div>}
           <div className="pipeline-grid">
@@ -437,15 +498,20 @@ export default function Pipeline() {
               return (
                 <div className={`card ${isDue(e) ? "due" : ""}`} key={e.prospect_id}>
                   <header>
+                    <input type="checkbox" className="pick" aria-label={`Pick ${e.name || e.prospect_id}`} checked={picked.has(e.prospect_id)}
+                      onChange={() => setPicked((prev) => { const n = new Set(prev); if (n.has(e.prospect_id)) n.delete(e.prospect_id); else n.add(e.prospect_id); return n; })} />
                     <b><Link href={`/business/?id=${encodeURIComponent(e.prospect_id)}`}>{e.name || e.prospect_id}</Link></b>
                     <span className="tag">{e.category}</span>
                     {["🤝 Referral", "📅 Booked", "✍️ Quote", "🪪 Card"].includes(sourceOf(e.prospect_id)) && <span className="tag src">{sourceOf(e.prospect_id)}</span>}
                     <span style={{ flex: 1 }} />
                     {isDue(e) && <span className={`tag ${late ? "overdue" : "today"}`}>{late ? "Overdue" : "Call today"}</span>}
                   </header>
-                  {(e.phone || e.address) && (
+                  {(e.phone || e.address || e.email) && (
                     <div className="row contact">
                       {e.phone && <a href={`tel:${e.phone.replace(/[^\d+]/g, "")}`}>📞 {e.phone}</a>}
+                      {e.email && (
+                        <a href={`mailto:${e.email}`} onClick={() => logEmail(e)} title="Opens your mail app and logs the email on this lead">✉️ {e.email}</a>
+                      )}
                       {e.address && (
                         <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${e.name} ${e.address}`)}`}
                           target="_blank" rel="noopener noreferrer">📍 {e.address}</a>
@@ -469,6 +535,13 @@ export default function Pipeline() {
                       Next follow-up
                       <input type="date" value={e.next_follow_up ?? ""} onChange={(ev) => update(e.prospect_id, { next_follow_up: ev.target.value || null })} />
                     </label>
+                    {emailOk && (
+                      <label>
+                        Email
+                        <input type="email" value={e.email ?? ""} placeholder="owner@business.com" maxLength={200}
+                          onChange={(ev) => update(e.prospect_id, { email: ev.target.value })} />
+                      </label>
+                    )}
                     <label className="grow">
                       Address
                       <input value={e.address ?? ""} placeholder={addressFromNote(e.note || "") || "123 Main St, Palo Alto"}

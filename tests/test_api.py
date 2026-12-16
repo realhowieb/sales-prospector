@@ -193,6 +193,63 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(sent), 3)
         pipe._extra_ok.update(ok=True, checked=0.0)
 
+    def test_missing_email_column_never_stops_addresses_saving(self):
+        from api import pipeline as pipe
+        pipe._extra_ok.update(ok=True, checked=0.0)
+        pipe._email_ok.update(ok=True, checked=0.0)
+        sent = []
+        missing = mock.Mock(status_code=400, text='{"code":"PGRST204","message":"Could not find the \'email\' column"}')
+
+        def fake_post(url, headers=None, params=None, json=None, timeout=None):
+            sent.append(dict(json[0]))
+            return missing if "email" in json[0] else mock.Mock(status_code=201, json=lambda: [dict(json[0])])
+
+        with mock.patch("api.pipeline.requests.post", fake_post):
+            r = self.client.put("/v1/pipeline/osm-1", json={"name": "Joe's Cafe", "address": "1 Main St", "email": "joe@cafe.example"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(sent[1]["address"], "1 Main St")  # retried without only the email
+        self.assertNotIn("email", sent[1])
+        self.assertTrue(pipe._use_extra())
+        with mock.patch("api.pipeline.requests.get") as get:
+            get.return_value = mock.Mock(status_code=200, json=lambda: [])
+            self.assertFalse(self.client.get("/v1/pipeline").json()["email_ok"])
+        self.assertNotIn("email", get.call_args.kwargs["params"]["select"])
+        pipe._email_ok.update(ok=True, checked=0.0)
+
+    def test_merge_keeps_everything_both_cards_knew(self):
+        from api import pipeline as pipe
+        keep = {"prospect_id": "node/1", "name": "Deedee's", "category": "Restaurant", "stage": "Contacted", "note": "Owner: Dee",
+                "next_follow_up": None, "outcome": "", "last_contacted": "2026-11-20", "call_attempts": 1, "address": None,
+                "phone": "(650) 555-0101", "lat": None, "lon": None, "won_at": None, "email": None, "updated_at": "2026-11-20T00:00:00Z"}
+        drop = {"prospect_id": "osm-node-1", "name": "deedee's", "category": "", "stage": "Qualified", "note": "2026-11-30 · Visit: Talked to owner",
+                "next_follow_up": "2026-12-20", "outcome": "Talked to owner", "last_contacted": "2026-11-30", "call_attempts": 2,
+                "address": "341 Lafayette St, Santa Clara", "phone": None, "lat": 37.35, "lon": -121.95, "won_at": None,
+                "email": "dee@example.com", "updated_at": "2026-11-30T00:00:00Z"}
+        m = pipe.merge_entries(keep, drop)
+        self.assertEqual((m["name"], m["category"], m["phone"]), ("Deedee's", "Restaurant", "(650) 555-0101"))
+        self.assertEqual((m["stage"], m["outcome"], m["next_follow_up"]), ("Qualified", "Talked to owner", "2026-12-20"))  # the newer card
+        self.assertEqual(m["note"], "Owner: Dee\n2026-11-30 · Visit: Talked to owner")
+        self.assertEqual((m["last_contacted"], m["call_attempts"]), ("2026-11-30", 3))
+        self.assertEqual((m["address"], m["lat"], m["email"]), ("341 Lafayette St, Santa Clara", 37.35, "dee@example.com"))
+        self.assertNotIn("prospect_id", m)
+        self.assertEqual(pipe.merge_entries({**keep, "stage": "Won", "won_at": "2026-11-21"}, drop)["stage"], "Won")
+        self.assertEqual(pipe.merge_entries(keep, {**drop, "note": "Owner: Dee"})["note"], "Owner: Dee")  # same note: not doubled
+
+        saved, deleted, moved = {}, [], []
+        with mock.patch.object(main.pipe, "list_entries", return_value=[keep, drop]), \
+             mock.patch.object(main.pipe, "upsert_entry", side_effect=lambda s, u, pid, e: saved.update(pid=pid, **e) or dict(e)), \
+             mock.patch.object(main.pipe, "delete_entry", side_effect=lambda s, u, pid: deleted.append(pid)), \
+             mock.patch.object(main.visits, "move_visits", side_effect=lambda s, u, a, b: moved.append((a, b)) or True):
+            r = self.client.post("/v1/pipeline-merge", json={"keep": "node/1", "drop": ["osm-node-1"]})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["removed"], ["osm-node-1"])
+            self.assertEqual(r.json()["entry"]["prospect_id"], "node/1")
+            self.assertEqual((saved["pid"], saved["call_attempts"]), ("node/1", 3))
+            self.assertEqual((deleted, moved), (["osm-node-1"], [("osm-node-1", "node/1")]))
+            self.assertEqual(self.client.post("/v1/pipeline-merge", json={"keep": "node/1", "drop": ["gone"]}).status_code, 404)
+            self.assertEqual(self.client.post("/v1/pipeline-merge", json={"keep": "node/1", "drop": ["node/1"]}).status_code, 422)
+        self.assertEqual(deleted, ["osm-node-1"])  # nothing removed by the refused merges
+
     def test_openers_follow_the_trade(self):
         rows = [{"prospect_id": "abc-1", "name": "Little Sheep", "category": "Pending license"},
                 {"prospect_id": "node/9", "name": "Joe's Cafe", "category": "cafe"}]

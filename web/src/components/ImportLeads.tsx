@@ -114,7 +114,7 @@ export default function ImportLeads({ existing, onDone, onClose, onOwnExport }: 
       try {
         await api(`/v1/pipeline/${encodeURIComponent(id)}`, { method: "PUT", body: {
           name: r.name, category: r.category && !VAGUE.test(r.category) ? r.category : "New business", stage: "New lead", note,
-          next_follow_up: null, address: address || null, phone: r.phone || null,
+          next_follow_up: null, address: address || null, phone: r.phone || null, ...(r.email ? { email: r.email.slice(0, 200) } : {}),
         } });
         done++;
       } catch (e) {
