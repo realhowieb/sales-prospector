@@ -1673,6 +1673,7 @@ def digest_run(x_digest_secret: str = Header(default=""), dry_run: bool = False,
                settings: Settings = Depends(get_settings)) -> dict:
     if not settings.digest_secret or not hmac.compare_digest(x_digest_secret, settings.digest_secret):
         raise HTTPException(403, "Forbidden.")
+    cache.sweep(force=True)  # make room first: this is the biggest job the instance does
     report = digest.run_all(settings, DIGEST_LOADERS, _cities, dry_run=dry_run)
     try:
         report["payday_late"] = payday_alerts.run_all(settings, dry_run=dry_run)
@@ -1698,6 +1699,8 @@ def digest_run(x_digest_secret: str = Header(default=""), dry_run: bool = False,
         report["sources"] = _source_health(settings, dry_run=dry_run)
     except Exception as exc:  # noqa: BLE001
         report["sources"] = {"failed": 1, "errors": [getattr(exc, "detail", type(exc).__name__)]}
+    cache.sweep(force=True)
+    report["cache"] = cache.stats()
     return report
 
 
