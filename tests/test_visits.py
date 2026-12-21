@@ -102,12 +102,14 @@ class VisitRouteTests(unittest.TestCase):
         with mock.patch.object(main.pipe, "has_entry", return_value=True), \
                 mock.patch.object(main.pipe, "upsert_entry", return_value={"prospect_id": "node/1"}) as up, \
                 mock.patch.object(visits, "log_visit", return_value=True) as log:
+            # The API only trusts a visit date within a day of its own, so use today rather than a fixed date.
             r = self.client.put("/v1/pipeline/node%2F1", json={"name": "KY", "stage": "Contacted", "visit": "Talked to owner",
-                                                               "visit_id": "v-1", "visit_date": "2026-11-18", "visit_source": "route"})
+                                                               "visit_id": "v-1", "visit_date": date.today().isoformat(),
+                                                               "visit_source": "route"})
         self.assertEqual(r.status_code, 200)
         self.assertNotIn("visit", up.call_args.args[3])  # visit fields aren't pipeline columns
         log.assert_called_once()
-        self.assertEqual(log.call_args.args[2:], ("node/1", "Talked to owner", date(2026, 11, 18), "route", "v-1"))
+        self.assertEqual(log.call_args.args[2:], ("node/1", "Talked to owner", date.today(), "route", "v-1"))
 
     def test_plain_edit_records_nothing(self):
         with mock.patch.object(main.pipe, "has_entry", return_value=True), \
