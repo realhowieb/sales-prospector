@@ -25,6 +25,9 @@ jobs:
           done
           exit 1
       - name: Send today's emails
+        # shell: bash adds pipefail, so a failed curl (like a 502 while the API restarts) fails the
+        # step with curl's own error instead of a confusing JSON parse error on an empty report.
+        shell: bash
         env:
           DIGEST_SECRET: ${{ secrets.DIGEST_SECRET }}
           DRY_RUN: ${{ inputs.dry_run || false }}
